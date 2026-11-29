@@ -4,8 +4,9 @@
 -- (day and night, Gen3DayNight) and the Physical/Special split (Gen3Split).
 -- FireRed / LeafGreen also get encounter tables as a setting of the clock,
 -- Emerald Maps (Gen3EmLink) and Kanto Region (Gen3KantoRegion). Emerald:
--- FireRed Maps (Gen3FrLink) and Hoenn Region (Gen3HoennRegion). Ruby,
--- Sapphire, and Emerald: the System Clock (Gen3SystemClock).
+-- Hoenn Region (Gen3HoennRegion). Ruby, Sapphire, and Emerald: FireRed Maps
+-- (Gen3FrLink) and the System Clock (Gen3SystemClock). All five: Johto
+-- Region, Hoenn Link and Kanto Link (Gen3JohtoRegion).
 --
 -- Each patch is a title, one line under it and an Off / On switch; what it
 -- does in detail opens in a pop-up (Description).
@@ -39,16 +40,53 @@ local function clockText(S)
     DN.encountersEnabled(S.project) and "Wild encounters change with the time of day (Encounter tables)."
       or "Wild encounters use the all-day lists (Encounter tables is off).",
     "Turning it off keeps every setting and night look for when it's turned on again. Encounter tables go off with it, and on again with it.",
-    on and "It is on." or "It is off: the game has no clock.",
   }
+  if not DN.isKanto(S.project) then
+    lines[#lines + 1] = "Ruby, Sapphire and Emerald: the bedroom clock opens on the player's real time; they can keep it or set their own. Day and night, encounters, Read the clock and Espeon / Umbreon all follow the time they set, the same as berries and tides."
+  end
+  lines[#lines + 1] = on and "It is on." or "It is off: the game has no clock."
   if cfg.testHour then
     lines[#lines + 1] = ("Test hour %d:00 is pinned -- clear it in Settings before you share the mod."):format(cfg.testHour)
   end
   return "Real Time Clock", lines
 end
 
+local function weatherText(S)
+  local W = require("Gen3Weather")
+  local kanto = require("Gen3DayNight").isKanto(S.project)
+  local lines = {
+    ("Outdoor maps change weather by the clock: a new pick every %d to %d minutes (set in GFX > Day & night), the same for every player on the same day. Rain, storms, fog and the rest come and go; rain outside is rain in battle."):format(W.minutes(S.project)),
+    "It starts with one group, Everywhere: every outdoor map, on mild odds (mostly clear, some cloud, rain and fog). A map's own weather (a desert's sandstorm, an ash route, Route 119's rain) gives way to it; only story weather (Groudon's drought, Kyogre's downpour) and underwater stay.",
+    kanto and "FireRed and LeafGreen only have rain and fog, so the weather art is read from the player's own Ruby, Sapphire or Emerald import -- any one of the three. A player with none gets no dynamic weather: the mod plays as usual, and a message tells them once they load or start a game (they can turn the message off there)."
+      or "Ruby, Sapphire and Emerald draw every weather themselves: nothing else is needed.",
+    kanto and "You need one of those three imported too, to see it in a playtest." or "It follows the time the player set on the bedroom clock, like day and night.",
+    "It's a setting of the real time clock: off while the clock is off, and on again when the clock is turned on.",
+  }
+  return "Dynamic weather", lines
+end
+
+local function seasonText(S)
+  local Se = require("Gen3Season")
+  local lines = {
+    Se.describe(S.project),
+    "Grass and leaves change colour with the season; in winter snow lies on them, paths and sand get a light dusting, and the player leaves footprints in the snow. All of it is worked out from the player's own game: the mod carries no art.",
+    "With Dynamic weather on, the odds follow the season too, and winter brings snow where it rains.",
+    "How the seasons are told (real seasons north or south, every month, every few days), what changes, and a test season for playtests are in GFX > Day & night, under SEASONS.",
+    "It's a setting of the real time clock: off while the clock is off, and on again when the clock is turned on. Turning it off keeps your season settings.",
+  }
+  return "Seasons", lines
+end
+
 local function encounterText(S)
   local DN = require("Gen3DayNight")
+  if not DN.isKanto(S.project) then
+    return "Encounter tables", {
+      "On: an encounter table can have its own morning, day and night lists. In Encounters, pick a map, then Morning, Day or Night, and press Give morning, day and night their own lists.",
+      "Tables without lists of their own keep their all-day list at every time. Back to one all-day list or Keep the all-day list at every time takes one table out.",
+      "Off: every table uses its all-day list. Lists you made are kept for when it's turned on again.",
+      "It's a setting of the real time clock: off while the clock is off, and on again when the clock is turned on.",
+    }
+  end
   local lines = {
     ("On: FireRed's own routes and caves (%d Kanto tables) get Pokemon Crystal's morning, day and night lists straight away, as their own lists. Maps added in a mod aren't touched."):format(#DN.crystalTargets(S.project)),
     "Edit them in Encounters (pick a map, then Morning, Day or Night) like any other list. Back to one all-day list or Keep the all-day list at every time takes one table out.",
@@ -154,7 +192,7 @@ local function fireRedText(S)
   local FrLink = require("Gen3FrLink")
   local link = FrLink.editor()
   return "FireRed Maps", {
-    "Use FireRed's maps and tilesets in this Emerald mod. They're read from a FireRed or LeafGreen import -- yours in the editor, the player's in the game. The mod itself holds no FireRed graphics.",
+    "Use FireRed's maps and tilesets in this Ruby, Sapphire or Emerald mod. They're read from a FireRed or LeafGreen import -- yours in the editor, the player's in the game. The mod itself holds no FireRed graphics.",
     "On: every FireRed tileset can be painted with (map builder, Create / resize, Around the map), and MAPS > Import template map lists FireRed's maps (type FireRed in its search).",
     "Import region brings in every FireRed map at once as EM_KANTO_<name>, joined by FireRed's own connections and warps, with its signs. Story people, trainers and other scripts don't come across (FireRed's scripts don't run in Emerald) -- add them in the editor, and a warp from Hoenn to reach Kanto. Music is Emerald's. Spinner tiles and the Icefall Cave ice work as in FireRed. On these maps the Town Map (via the PokeNav) and Fly show FireRed's Kanto map, with the towns the player has walked into.",
     "People, marts & nurses (a setting, on to start with): FireRed's everyday people come too -- the ones that talk, Poke Mart clerks with FireRed's shop lists, and Pokemon Center nurses that heal. Walking into a Kanto Pokemon Center also makes it where a blackout returns to. They look like FireRed's people in the game (the editor shows Emerald look-alikes).",
@@ -205,13 +243,102 @@ local function hoennText(S)
   }
 end
 
-M.describe = { clock = clockText, encounters = encounterText, clean = cleanText, split = splitText,
+local function johtoText(S)
+  local J = require("Gen3JohtoRegion")
+  local nJ, nH, nK = J.counts(S.project)
+  local frlg = J.host(S.project) == "frlg"
+  local prefix = J.region(S.project)
+  return "Johto Region", {
+    ("Import region adds the Johto region to this mod: %d maps as %s<name> -- towns, routes, caves, gates, and the rooms (houses, Pokemon Centers, Poke Marts, gyms, towers) -- joined by their connections and doors."):format(nJ, prefix),
+    frlg and "They're drawn with the game's own tilesets and Emerald's, so Emerald Maps must be on (and Emerald imported)."
+      or "They're drawn with FireRed's tilesets and the game's own, so FireRed Maps must be on (and FireRed or LeafGreen imported).",
+    "The Pokemon Centers and Poke Marts are FireRed's own rooms. The new blocks, tiles, colours and pictures Johto is drawn with come along in tileset copies, so the game's own tilesets stay as they were. The mod holds no game graphics: tiles taken from a game are rebuilt from the player's import.",
+    "Maps the project already has are left alone, so running it again only adds what is missing. A first import won't go over blocks or tiles you've made under the same numbers.",
+    ("Hoenn Link (%d map): Route 49, the sea route from Route 47 to Mossdeep City. Needs Hoenn's maps in the project."):format(nH),
+    ("Kanto Link (%d map): the League Gate between Route 26 and Kanto's Route 22, with the gate building on Route 22 and Route 23's doors into it. Needs Kanto's maps in the project."):format(nK),
+    "There are no people, signs, items or wild Pokemon on the Johto maps yet: add them in the editor.",
+    J.imported(S.project) and "The region is imported." or "The region isn't imported yet.",
+  }
+end
+
+M.describe = { johto = johtoText, johtohoenn = johtoText, johtokanto = johtoText, clock = clockText, encounters = encounterText, weather = weatherText, seasons = seasonText, clean = cleanText, split = splitText,
   systemClock = systemClockText, firered = fireRedText, frwild = fireRedText, frpeople = fireRedText,
   hoenn = hoennText, hoennwild = hoennText, hoennpeople = hoennText,
   kanto = kantoText, kantowild = kantoText, kantopeople = kantoText,
   emmaps = emeraldMapsText, emwild = emeraldMapsText, empeople = emeraldMapsText }
 
+-- Why a Johto button can't run yet, worked out at most every two seconds
+-- (the pop-up asks every frame and the check reads every tileset).
+local function johtoWhy(S, key, check)
+  S._johtoWhy = S._johtoWhy or {}
+  local c = S._johtoWhy[key]
+  if not c or os.clock() - c.at > 2 then
+    c = { at = os.clock(), why = check(S) or false }
+    S._johtoWhy[key] = c
+  end
+  return c.why or nil
+end
+
+local function johtoRun(fn, label)
+  return function(S, App)
+    S._johtoWhy = nil
+    local ok, a, b, c, d = pcall(require("Gen3JohtoRegion")[fn], S)
+    if not ok then S.status = label .. " failed: " .. tostring(a); return end
+    if not a then S.status = tostring(b); return end
+    App.markDirty()
+    if fn == "importRegion" then
+      S.status = ("Imported %d Johto maps (%s...)%s, %d blocks, %d tiles"):format(a, require("Gen3JohtoRegion").region(S.project),
+        b > 0 and (", " .. b .. " already there") or "", c or 0, d or 0)
+    elseif fn == "linkHoenn" then
+      S.status = ("Hoenn Link: %d map added%s, %d connections"):format(a, b > 0 and (", " .. b .. " already there") or "", c or 0)
+    else
+      S.status = ("Kanto Link: %d map added%s, %d connections, %d cells of Route 22"):format(a, b > 0 and (", " .. b .. " already there") or "", c or 0, d or 0)
+    end
+  end
+end
+
 M.confirms = {
+  johto = {
+    title = "Import region -- add the Johto region?",
+    button = "Import the Johto region",
+    lines = function(S)
+      local J = require("Gen3JohtoRegion")
+      local why = johtoWhy(S, "johto", J.blocked)
+      local nJ = J.counts(S.project)
+      return {
+        ("Adds %d Johto maps to this mod as %s<name>, with their doors, connections, tileset copies, blocks, tiles and pictures. Maps it already has are left alone."):format(nJ, J.region(S.project)),
+        "Then Hoenn Link and Kanto Link join Johto to Hoenn and Kanto. Undo removes them again.",
+        why and ("Can't run yet: " .. why) or "Ready.",
+      }
+    end,
+    run = johtoRun("importRegion", "Import region"),
+  },
+  johtohoenn = {
+    title = "Hoenn Link -- add Route 49?",
+    button = "Link Johto to Hoenn",
+    lines = function(S)
+      local J = require("Gen3JohtoRegion")
+      local why = johtoWhy(S, "hoenn", function(S) return J.blocked(S) or J.hoennBlocked(S) end)
+      return {
+        "Adds Route 49 and joins it to Route 47 (north) and Mossdeep City (west). A side that already leads somewhere else is left alone.",
+        why and ("Can't run yet: " .. why) or "Ready.",
+      }
+    end,
+    run = johtoRun("linkHoenn", "Hoenn Link"),
+  },
+  johtokanto = {
+    title = "Kanto Link -- add the League Gate?",
+    button = "Link Johto to Kanto",
+    lines = function(S)
+      local J = require("Gen3JohtoRegion")
+      local why = johtoWhy(S, "kanto", function(S) return J.blocked(S) or J.kantoBlocked(S) end)
+      return {
+        "Adds the League Gate with its doors to Route 26, Route 22 and Route 23, joins Route 26 to Route 22, and puts the gate building on Route 22 (the project's own copy of the map).",
+        why and ("Can't run yet: " .. why) or "Ready.",
+      }
+    end,
+    run = johtoRun("linkKanto", "Kanto Link"),
+  },
   region = {
     title = "Import region -- add every FireRed map?",
     button = "Import the FireRed region",
@@ -365,7 +492,12 @@ M.PATCHES = {
       open = function(S) S.tab, S.g3GfxMode = "gfx", "daynight" end },
     subs = {
       {
-        id = "encounters", kanto = true, title = "Encounter tables", subtitle = "Pre-configured day / night encounters that can be edited; tables you've already edited are left alone",
+        id = "encounters", title = "Encounter tables", subtitle = "Pre-configured day / night encounters that can be edited; tables you've already edited are left alone",
+        -- Ruby, Sapphire, Emerald: no ready-made lists, only your own
+        subtitleFor = function(S)
+          return not dayNight().isKanto(S.project)
+            and "Morning, day and night encounter lists of your own (Encounters tab)" or nil
+        end,
         isOn = function(S) return dayNight().encountersEnabled(S.project) end,
         setOn = function(S, on)
           if on and not dayNight().enabled(S.project) then
@@ -378,6 +510,37 @@ M.PATCHES = {
         end,
         status = { on = "Encounter tables on: Crystal's lists filled in (your edited tables kept), ready to edit",
           off = "Encounter tables off: Crystal's lists taken back out, all-day lists used" },
+        statusFor = function(S, on)
+          if dayNight().isKanto(S.project) then return nil end
+          return on and "Encounter tables on: morning, day and night lists are used (set them in Encounters)"
+            or "Encounter tables off: all-day lists used (your morning, day and night lists are kept)"
+        end,
+      },
+      {
+        id = "weather", title = "Dynamic weather", subtitle = "Outdoor weather changes by the clock; FireRed / LeafGreen players need Ruby, Sapphire or Emerald imported",
+        isOn = function(S) return require("Gen3Weather").enabled(S.project) end,
+        setOn = function(S, on)
+          if on and not dayNight().enabled(S.project) then
+            S.status = "Turn the Real Time Clock on first: Dynamic weather is a setting of it"
+            return false
+          end
+          return require("Gen3Weather").setEnabled(S.project, on)
+        end,
+        status = { on = "Dynamic weather on: outdoor maps change weather by the clock",
+          off = "Dynamic weather off: every map keeps its own weather (your groups are kept)" },
+      },
+      {
+        id = "seasons", title = "Seasons", subtitle = "Spring, summer, autumn and winter by the clock: seasonal look, weather and footprints in the snow",
+        isOn = function(S) return require("Gen3Season").enabled(S.project) end,
+        setOn = function(S, on)
+          if on and not dayNight().enabled(S.project) then
+            S.status = "Turn the Real Time Clock on first: Seasons is a setting of it"
+            return false
+          end
+          return require("Gen3Season").setEnabled(S.project, on)
+        end,
+        status = { on = "Seasons on: the game changes with the time of year (settings in GFX > Day & night)",
+          off = "Seasons off: the game looks and plays the same all year (your season settings are kept)" },
       },
     },
   },
@@ -388,7 +551,7 @@ M.PATCHES = {
     status = { on = "System clock on", off = "System clock off" },
   },
   {
-    id = "firered", emerald = true, title = "FireRed Maps", subtitle = "FireRed's maps and tilesets, from a FireRed or LeafGreen import",
+    id = "firered", rse = true, title = "FireRed Maps", subtitle = "FireRed's maps and tilesets, from a FireRed or LeafGreen import",
     isOn = function(S) return require("Gen3FrLink").enabled(S.project) end,
     setOn = function(S, on)
       local changed = require("Gen3FrLink").setEnabled(S.project, on)
@@ -523,7 +686,8 @@ M.PATCHES = {
 local function flip(S, App, patch, picked)
   if picked ~= nil and patch.setOn(S, picked) then
     App.markDirty()
-    S.status = picked and patch.status.on or patch.status.off
+    S.status = (patch.statusFor and patch.statusFor(S, picked))
+      or (picked and patch.status.on or patch.status.off)
   end
 end
 
@@ -577,7 +741,7 @@ local function patchCard(S, App, patch, x, y, w)
     local ty = sy + 10 * s
     local ex = cx + 18 * s
     Kit.text("small", sub.title, ex, ty, on and PAL.heading or PAL.faint)
-    Kit.text("micro", sub.subtitle, ex, ty + 20 * s, on and PAL.muted or PAL.faint)
+    Kit.text("micro", (sub.subtitleFor and sub.subtitleFor(S)) or sub.subtitle, ex, ty + 20 * s, on and PAL.muted or PAL.faint)
     flip(S, App, sub, switch(srx, ty, sub.isOn(S), s, true))
     if Kit.button(srx, ty + 28 * s, subColW, 20 * s, "Description", { kind = "ghost", font = "micro",
         tooltip = "What " .. sub.title .. " does" }) then

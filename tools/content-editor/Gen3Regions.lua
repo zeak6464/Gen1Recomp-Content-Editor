@@ -15,6 +15,7 @@ M.NAV_MAX = { label = 10, desc = 40 }
 M.KNOWN = {
   { name = "Hoenn", prefixes = { "EM_HOENN_", "FR_HOENN_" } },
   { name = "Kanto", prefixes = { "FR_KANTO_", "EM_KANTO_" } },
+  { name = "Johto", prefixes = { "EM_JOHTO_", "FR_JOHTO_", "RU_JOHTO_", "SA_JOHTO_" } },
 }
 
 function M.list(project)

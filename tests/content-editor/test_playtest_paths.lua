@@ -47,4 +47,8 @@ local archiveCommand = PlaytestPaths.windowsLaunch(
 assert(archiveCommand:find('start "Gen1RecompPlaytest" /D "C:\\pack"', 1, true))
 assert(archiveCommand:find('"C:\\pack\\runtime\\gen1recomp.love" --game=gold', 1, true))
 
+-- Playtest runs on the newest game build the launcher installed.
+assert(PlaytestPaths.newestUpdate({ "dl.bat", "gen1recomp-0.4.8.love", "gen1recomp-0.4.10.love" }) == "gen1recomp-0.4.10.love")
+assert(PlaytestPaths.newestUpdate({ "notes_cache.json" }) == nil)
+
 print("ok playtest paths")

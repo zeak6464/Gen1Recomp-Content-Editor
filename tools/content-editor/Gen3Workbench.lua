@@ -74,6 +74,38 @@ end
 function M.used(p)
   return p.gen3Workbench and (next(p.boot or {}) or next(p.marts or {}) or next(p.types or {}) or next(p.type_matchups or {}))
 end
+-- A start / heal map typed as a name ("NEW_BARK_TOWN") instead of the map's
+-- id ("EM_JOHTO_NEW_BARK_TOWN"): the game would start the player on a map
+-- that doesn't exist (nothing drawn, only footsteps). The project's own map
+-- whose label or id ending matches, when there is exactly one, is meant.
+function M.mapId(p,name)
+  if type(name)~="string" or name=="" then return name end
+  local known=function(id)
+    return (p.maps or {})[id]~=nil or (p.layeredMaps or {})[id]~=nil or (((p.gen3 or {}).maps) or {})[id]~=nil
+  end
+  if known(name) then return name end
+  local hit,count={},0
+  for _,bag in ipairs({p.layeredMaps or {},p.maps or {}}) do
+    for id,rec in pairs(bag) do
+      if not hit[id] and type(id)=="string" and (id:sub(-#name-1)=="_"..name or (type(rec)=="table" and rec.label==name)) then
+        hit[id]=true;count=count+1
+      end
+    end
+  end
+  if count==1 then return next(hit) end
+  return name
+end
+local function bootFor(p)
+  local b={}
+  for k,v in pairs(p.boot or {}) do b[k]=v end
+  b.startMap=M.mapId(p,b.startMap)
+  if type(b.lastHeal)=="table" then
+    local h={};for k,v in pairs(b.lastHeal) do h[k]=v end
+    h.map=M.mapId(p,h.map);b.lastHeal=h
+  end
+  return b
+end
+M.bootFor=bootFor
 function M.emit(p,encode,out)
   if not M.used(p) then return end
   local T=require("src.core.game3.battle.types")
@@ -85,7 +117,7 @@ function M.emit(p,encode,out)
     local a,d=key:match("^([^>]+)>([^>]+)$")
     assert(typeIds[a] and typeIds[d] and (mult==0 or mult==5 or mult==10 or mult==20),"Invalid type matchup")
   end
-  out[#out+1]="  local workbench="..encode({boot=p.boot or {},shops=p.marts or {},types=p.types or {},matchups=p.type_matchups or {},typeIds=typeIds})
+  out[#out+1]="  local workbench="..encode({boot=bootFor(p),shops=p.marts or {},types=p.types or {},matchups=p.type_matchups or {},typeIds=typeIds})
   out[#out+1]="  local DecorMart=(function()\n"..assert(love.filesystem.read("tools/content-editor/Gen3DecorMart.lua")).."\nend)()"
   out[#out+1]=M.source
 end

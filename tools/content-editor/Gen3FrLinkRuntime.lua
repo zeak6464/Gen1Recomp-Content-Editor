@@ -35,10 +35,18 @@ function M.find(readAt)
   end
 end
 
---- "…/native/frlg__X/…" -> "…/native/X/…", or nil for other paths.
-function M.redirect(path)
+-- FireRed's unnamed tilesets go by their FireRed (USA) addresses; a
+-- LeafGreen import has the same tilesets at LeafGreen's addresses. Mods name
+-- FireRed's, and a LeafGreen import is read under its own names.
+M.LEAFGREEN={["building__rom_082d4bcc"]="building__rom_082d4bac",["building__rom_082d4c2c"]="building__rom_082d4c0c",["building__rom_082d4c44"]="building__rom_082d4c24",["building__rom_082d4c5c"]="building__rom_082d4c3c",["building__rom_082d4ca4"]="building__rom_082d4c84",["building__rom_082d4cbc"]="building__rom_082d4c9c",["building__rom_082d4cec"]="building__rom_082d4ccc",["building__rom_082d4d1c"]="building__rom_082d4cfc",["building__rom_082d4d34"]="building__rom_082d4d14",["building__rom_082d4d4c"]="building__rom_082d4d2c",["building__rom_082d4d64"]="building__rom_082d4d44",["building__rom_082d4d7c"]="building__rom_082d4d5c",["building__rom_082d4e24"]="building__rom_082d4e04",["building__rom_082d4e6c"]="building__rom_082d4e4c",["building__rom_082d4e9c"]="building__rom_082d4e7c",["building__rom_082d4eb4"]="building__rom_082d4e94",["building__rom_082d4ecc"]="building__rom_082d4eac",["building__rom_082d4ee4"]="building__rom_082d4ec4",["building__rom_082d4efc"]="building__rom_082d4edc",["building__rom_082d4f14"]="building__rom_082d4ef4",["building__rom_082d4f2c"]="building__rom_082d4f0c",["building__rom_082d4f44"]="building__rom_082d4f24",["building__rom_082d4f5c"]="building__rom_082d4f3c",["building__rom_082d4f74"]="building__rom_082d4f54",["building__rom_082d4f8c"]="building__rom_082d4f6c",["building__rom_082d4fa4"]="building__rom_082d4f84",["building__rom_082d5034"]="building__rom_082d5014",["building__rom_082d5094"]="building__rom_082d5074",["building__rom_082d50c4"]="building__rom_082d50a4",["building__rom_082d50dc"]="building__rom_082d50bc",["general__rom_082d4af4"]="general__rom_082d4ad4",["general__rom_082d4b0c"]="general__rom_082d4aec",["general__rom_082d4b24"]="general__rom_082d4b04",["general__rom_082d4b3c"]="general__rom_082d4b1c",["general__rom_082d4b54"]="general__rom_082d4b34",["general__rom_082d4b6c"]="general__rom_082d4b4c",["general__rom_082d4b84"]="general__rom_082d4b64",["general__rom_082d4b9c"]="general__rom_082d4b7c",["general__rom_082d4bfc"]="general__rom_082d4bdc",["general__rom_082d4d94"]="general__rom_082d4d74",["general__rom_082d4dc4"]="general__rom_082d4da4",["general__rom_082d4df4"]="general__rom_082d4dd4",["general__rom_082d4e0c"]="general__rom_082d4dec",["general__rom_082d4e24"]="general__rom_082d4e04",["general__rom_082d4e54"]="general__rom_082d4e34",["general__rom_082d4fec"]="general__rom_082d4fcc",["general__rom_082d5004"]="general__rom_082d4fe4",["general__rom_082d501c"]="general__rom_082d4ffc",["general__rom_082d5064"]="general__rom_082d5044",["general__rom_082d507c"]="general__rom_082d505c"}
+
+--- "…/native/frlg__X/…" -> "…/native/X/…", or nil for other paths. With
+-- game "leafgreen" a FireRed tileset name becomes LeafGreen's.
+function M.redirect(path,game)
   if type(path)~="string" then return nil end
-  local out,n=path:gsub("/native/"..M.PAIR.."([^/]+)/","/native/%1/",1)
+  local out,n=path:gsub("/native/"..M.PAIR.."([^/]+)/",function(x)
+    return "/native/"..(game=="leafgreen" and M.LEAFGREEN[x] or x).."/"
+  end,1)
   return n>0 and out or nil
 end
 
@@ -97,7 +105,7 @@ function M.personOps(steps,nurse)
 
 function M.install(mod,cfg)
   local CacheFs=require("src.import.CacheFs")
-  local prefix=M.find(CacheFs.readAt)
+  local prefix,game=M.find(CacheFs.readAt)
   if not prefix then error(cfg.message,0) end
   local function read(rel) return CacheFs.readAt(prefix..rel) end
   local function lua(rel)
@@ -124,7 +132,7 @@ function M.install(mod,cfg)
       if type(v)~="function" then return v end
       return function(me,p,...)
         if me==self then me=cache end
-        local fr=M.redirect(p)
+        local fr=M.redirect(p,game)
         if fr then
           if k=="read" then return read(fr) end
           if k=="exists" then return read(fr)~=nil end

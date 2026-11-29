@@ -933,9 +933,37 @@ local function linkedRecompRoot()
     recompIsLaunchable)
 end
 
+-- The game build the launcher installed (its updates folder), newest first.
+local function installedGameUpdate()
+  local roots = {}
+  local appdata = os.getenv("APPDATA")
+  if appdata then
+    roots[#roots + 1] = appdata .. "/pokemon-love2d/updates"
+    roots[#roots + 1] = appdata .. "/LOVE/pokemon-love2d/updates"
+  end
+  local home = os.getenv("HOME")
+  if home then roots[#roots + 1] = home .. "/.local/share/love/pokemon-love2d/updates" end
+  for _, dir in ipairs(roots) do
+    local ok, names = pcall(ModIO.directoryNames, dir)
+    local name = ok and PlaytestPaths.newestUpdate(names) or nil
+    if name then
+      local path = dir .. "/" .. name
+      local f = io.open(path, "rb")
+      if f then f:close(); return path end
+    end
+  end
+end
+
 function App.playtestRuntime()
-  -- The shipped pin is the reproducible default. A linked install is a
-  -- fallback for source trees without an initialized runtime.
+  -- The game the player has installed comes first: mods run on that build,
+  -- and the pin in the source tree can be far older (an October pin drew
+  -- nothing of newer map builder maps). POKEPORT_PLAYTEST_PINNED=1 keeps the
+  -- shipped pin. A linked install is the fallback for source trees without
+  -- an initialized runtime.
+  if os.getenv("POKEPORT_PLAYTEST_PINNED") ~= "1" then
+    local installed = installedGameUpdate()
+    if installed then return installed end
+  end
   for _,root in ipairs({repoRoot(),os.getenv("POKEPORT_CONTENT_ROOT") or ""}) do
     if root~="" then
       local pinned=PlaytestPaths.pinnedRuntime(root,recompIsLaunchable,function(path)

@@ -1,6 +1,5 @@
--- GFX > Day & night (Gen3DayNight): the clock hours, the morning and night
--- looks, a preview switch shared with the map editor and GFX > Blocks, and
--- the colours that stay lit at night.
+-- GFX > Day & night (Gen3DayNight)
+
 local Kit = require("Kit")
 local Theme = require("Theme")
 local PAL = Theme.PAL
@@ -22,8 +21,7 @@ local function set(S, App, key, value)
   if DN.set(S.project, key, value) then App.markDirty() end
 end
 
--- The preview time: Off / Morning / Day / Night, a 24-hour scrubber and Play
--- (a whole day in 36 seconds). Sets S.g3DayNightHour. Returns its height.
+-- The preview time
 function M.timeBar(S, App, x, y, w)
   local s = Kit.scale
   local cfg = DN.settings(S.project)
@@ -58,7 +56,7 @@ function M.timeBar(S, App, x, y, w)
   else
     Kit.text("small", "as the game draws it", bx + 6 * s, y + 5 * s, PAL.faint)
   end
-  -- The scrubber: 0-24 h, with the parts of the day shaded.
+  -- The scrubber
   local ty, th = y + 32 * s, 16 * s
   for h0 = 0, 23 do
     local r, g, b = Core.tintAt(cfg, h0, 30)
@@ -85,9 +83,7 @@ function M.timeBar(S, App, x, y, w)
   return 32 * s + th + 4 * s
 end
 
---- The map editor's time bar, bottom-left over the map. Collapsed it is one
--- chip; open it is the time bar plus a note when the map won't change in
--- game. Remembers its rectangle so clicks on it don't paint the map.
+-- The map editor's time bar, bottom-left over the map
 function M.mapTimeBar(S, App, x, y, w, h, mapId)
   local s = Kit.scale
   local open = S.g3DayNightBar == true
@@ -136,8 +132,7 @@ local PRESETS = {
   { "f8e080", "Warm window" }, { "f8c050", "Lamp" }, { "f8f8f8", "White" }, { "a0d8f8", "Cool light" },
 }
 
--- The warm-light sample palette: oranges to yellows (columns, 15-60 degrees
--- of hue) from vivid to pale, then deeper, in colours the GBA can show.
+-- The warm-light sample palette
 local WARM = {}
 do
   local rows = { { 1, 1 }, { 0.75, 1 }, { 0.5, 1 }, { 0.3, 1 }, { 0.15, 1 }, { 1, 0.85 }, { 0.8, 0.7 } }
@@ -161,9 +156,7 @@ local function hexOf(c)
   return ("%02x%02x%02x"):format(math.floor(c[1] * 255 + 0.5), math.floor(c[2] * 255 + 0.5), math.floor(c[3] * 255 + 0.5))
 end
 
---- A block at night, 16 x 16 cells, with its selection: drag selects,
--- right-drag unselects; with S[sameKey] on, a click selects every pixel of
--- that day colour. Returns the grid's size.
+-- A block at night, 16 x 16 cells, with its selection
 local function pixelGrid(S, sel, day, night, tr, tg, tb, gx, gy, cell, sameKey)
   for i = 1, 256 do
     local px, py = gx + ((i - 1) % 16) * cell, gy + math.floor((i - 1) / 16) * cell
@@ -211,8 +204,7 @@ local function pixelGrid(S, sel, day, night, tr, tg, tb, gx, gy, cell, sameKey)
   return cell * 16
 end
 
---- The warm lights and a few others; a click makes it the night colour.
--- Returns the height used.
+-- The warm lights and a few others
 local function colourSwatches(S, bx, by, sw)
   local s = Kit.scale
   local colour = S.g3NightColour or PRESETS[1][1]
@@ -244,8 +236,7 @@ local function colourSwatches(S, bx, by, sw)
   return y + sw - by
 end
 
---- "Remove all night looks", armed by the first click and done by a second
--- one within a few seconds.
+-- "Remove all night looks", confirmed by a second click
 local function removeAllButton(S, App, x, y, w, h)
   local now = love.timer and love.timer.getTime() or 0
   local armed = S._g3NightClearAll and now - S._g3NightClearAll < 4
@@ -266,8 +257,7 @@ local function removeAllButton(S, App, x, y, w, h)
   end
 end
 
---- Select pixels of a block and give them their own night colour; every
--- other pixel just darkens with the night tint. Returns the next y.
+-- Select pixels of a block and give them their own night colour
 function M.nightPainter(S, App, pair, mid, x, y, w)
   local s = Kit.scale
   local day = DN.dayPixels(S, pair, mid)
@@ -294,12 +284,12 @@ function M.nightPainter(S, App, pair, mid, x, y, w)
     w), x, y, PAL.muted)
   y = y + 22 * s
 
-  -- The block at night, 16 x 16.
+  -- The block at night, 16 x 16
   local cell = 14 * s
   local gx, gy = x, y
   pixelGrid(S, sel, day, night, tr, tg, tb, gx, gy, cell, "g3NightSameColour")
 
-  -- Tools, right of the grid.
+  -- Tools, right of the grid
   local bx, by = gx + 16 * cell + 16 * s, gy
   local bw = 150 * s
   if Kit.chip(bx, by, bw, 24 * s, "Select a colour", S.g3NightSameColour == true, PAL.yellow, nil,
@@ -324,7 +314,7 @@ function M.nightPainter(S, App, pair, mid, x, y, w)
   local r, g, b = Core.hex(colour)
   if r then swatch(bx + 96 * s, by + 3 * s, 20 * s, r, g, b) end
   by = by + 32 * s
-  -- Warm lights to pick from.
+  -- Warm lights to pick from
   by = by + colourSwatches(S, bx, by, 20 * s) + 14 * s
   local selected = {}
   for k in pairs(sel.set) do selected[#selected + 1] = k end
@@ -355,7 +345,7 @@ function M.nightPainter(S, App, pair, mid, x, y, w)
     S.g3NightColour = night[k] or (day[k] and hexOf(day[k])) or colour
   end
   by = by + 32 * s
-  -- A window the search missed: light the selected pixels like the example.
+  -- A window the search missed
   local ex = S.g3NightExample
   if ex and not (ex.pair == pair and ex.mid == mid) then
     if Kit.button(bx, by, 306 * s, 26 * s, Kit.ellipsize("micro", ("Light like %s %d"):format(
@@ -385,7 +375,7 @@ function M.nightPainter(S, App, pair, mid, x, y, w)
   by = by + 32 * s
   by = by + 8 * s
 
-  -- Day and night, side by side, 4x.
+  -- Day and night, side by side, 4x
   local pv = 64 * s
   Kit.text("micro", "DAY", bx, by, PAL.caption)
   Kit.text("micro", "NIGHT", bx + pv + 16 * s, by, PAL.caption)
@@ -413,8 +403,7 @@ end
 
 -- Finding blocks like this one ---------------------------------------------
 
---- What a found block looks like at night: its own night look once it has
--- one, else what the search would give it.
+-- What a found block looks like at night
 local lookOf = function(S, item)
   if item.already then return DN.nightPixels(S.project, item.pair, item.mid) end
   return item.pixels
@@ -442,9 +431,7 @@ local function thumbs(S, item, tr, tg, tb)
   return di, ni
 end
 
---- Look for blocks like the examples -- this block (which = "this") or
--- every block with a night look ("all") -- in "tileset" or "outdoor"
--- tilesets, optionally with the looser match. Results go in S.g3NightFound.
+-- Look for blocks like the examples
 function M.find(S, pair, mid, scope, which, loose)
   local list = scope == "tileset" and { pair } or DN.outdoorPairs(S)
   local examples
@@ -481,9 +468,7 @@ local function refreshThumbs(S, item)
   item.count = n
 end
 
---- Fix one found block where it is, before or after it's given its look:
--- right-click a card. Before, edits change what "Give" will write; after,
--- they go straight into the block. Returns the height used.
+-- Fix one found block where it is, before or after it's given its look
 function M.fixFound(S, App, item, x, y, w)
   local s = Kit.scale
   local day = DN.dayPixels(S, item.pair, item.mid)
@@ -498,7 +483,7 @@ function M.fixFound(S, App, item, x, y, w)
   local selected = {}
   for k in pairs(sel.set) do selected[#selected + 1] = k end
   table.sort(selected)
-  -- Write night colours (or nil: back to normal) to the block or the proposal.
+  -- Write night colours
   local function put(list, colour)
     local changed = false
     if item.already then
@@ -600,7 +585,7 @@ function M.fixFound(S, App, item, x, y, w)
   if r then swatch(bx + 2 * bw - 14 * s, by, 20 * s, r, g, b) end
   by = by + 26 * s
 
-  -- The colours, beside the tools when there's room, else under them.
+  -- The colours, beside the tools when there's room, else under them
   local sw = 14 * s
   local pw = 12 * (sw + 2 * s)
   local px, py = bx + 2 * bw + 20 * s, gy
@@ -611,8 +596,7 @@ function M.fixFound(S, App, item, x, y, w)
   return bottom - top
 end
 
---- Find blocks with the same kind of window as the examples and give them
--- the same night look. Returns the next y.
+-- Find blocks with the same kind of window as the examples and give them the same night look
 function M.similar(S, App, pair, mid, x, y, w)
   local s = Kit.scale
   local found = S.g3NightFound
@@ -675,8 +659,7 @@ function M.similar(S, App, pair, mid, x, y, w)
     S.g3NightHideLit = not hide
   end
   y = y + 30 * s
-  -- Cards: day | night, a tick box, tileset and block. The block being
-  -- fixed opens under its row.
+  -- Cards
   local cw, chh = 150 * s, 62 * s
   local cols = math.max(1, math.floor((w + 6 * s) / (cw + 6 * s)))
   local fixRow = fixAt and math.floor((fixAt - 1) / cols)
@@ -731,7 +714,176 @@ function M.similar(S, App, pair, mid, x, y, w)
   return y + 36 * s
 end
 
---- Is the mouse over the map editor's time bar?
+-- Dynamic weather's test settings
+function M.weatherTests(S, App, x, y, w)
+  local s = Kit.scale
+  local Wx = require("Gen3Weather")
+  local function put(key, value)
+    if Wx.setTest(S.project, key, value) then App.markDirty() end
+  end
+  -- How long a weather lasts
+  Kit.text("micro", "DYNAMIC WEATHER  (a new pick after a wait between these two, a different wait each time)", x, y, PAL.caption)
+  y = y + 18 * s
+  local lo, hi = Wx.minutes(S.project)
+  Kit.text("small", "Changes every", x, y + 6 * s, PAL.text)
+  local nlo = RegList.num(App, "g3wx_min", x + 110 * s, y, 60 * s, 26 * s, lo)
+  Kit.text("small", "to", x + 180 * s, y + 6 * s, PAL.text)
+  local nhi = RegList.num(App, "g3wx_max", x + 206 * s, y, 60 * s, 26 * s, hi)
+  Kit.text("small", "minutes", x + 276 * s, y + 6 * s, PAL.text)
+  if nlo ~= lo or nhi ~= hi then
+    nlo, nhi = tonumber(nlo) or lo, tonumber(nhi) or hi
+    if nlo ~= lo and nlo > nhi then nhi = nlo end
+    if Wx.setMinutes(S.project, nlo, nhi) then App.markDirty() end
+  end
+  y = y + 40 * s
+  Kit.text("micro", "DYNAMIC WEATHER TESTS  (for playtests)", x, y, PAL.caption)
+  y = y + 18 * s
+  Kit.text("small", "Weather", x, y + 4 * s, PAL.text)
+  local force = Wx.test(S.project, "force")
+  local cx, left = x + 96 * s, x + 96 * s
+  local function chip(label, value, tooltip)
+    local cw = (#label * 7 + 26) * s
+    if cx + cw > x + w and cx > left then cx, y = left, y + 30 * s end
+    if Kit.chip(cx, y, cw, 24 * s, label, force == value, PAL.blue, nil, tooltip) then put("force", value) end
+    cx = cx + cw + 6 * s
+  end
+  chip("By the clock", nil, "The weather changes by the clock, as players get it")
+  for _, kind in ipairs(Wx.Core.KINDS) do
+    chip(kind.label, kind.key, kind.key == "clear" and "Every map keeps its own weather"
+      or (kind.label .. " on every outdoor map in a group, at every time"))
+  end
+  y = y + 34 * s
+  if DN.isKanto(S.project) then
+    local on, changed = Kit.checkbox(x, y, math.min(w, 560 * s), 28 * s, Wx.test(S.project, "noImport") == true,
+      "Play as someone without Ruby, Sapphire or Emerald imported")
+    if changed then put("noImport", on) end
+    y = y + 30 * s
+    on, changed = Kit.checkbox(x, y, math.min(w, 560 * s), 28 * s, Wx.test(S.project, "askAgain") == true,
+      "Forget a \"No\" to the message each time the game starts")
+    if changed then put("askAgain", on) end
+    y = y + 32 * s
+  end
+  Kit.text("micro", Wx.testing(S.project) and "A test setting is on -- turn them all off before you share the mod."
+    or "All off: players get the weather by the clock.", x, y, Wx.testing(S.project) and PAL.yellow or PAL.faint)
+  return y + 26 * s
+end
+
+-- Seasons
+function M.seasons(S, App, x, y, w)
+  local s = Kit.scale
+  local Se = require("Gen3Season")
+  local SC = Se.Core
+  local cfg = Se.settings(S.project)
+  local function put(key, value)
+    if Se.set(S.project, key, value) then App.markDirty() end
+  end
+  Kit.text("micro", "SEASONS  (part of the real time clock)", x, y, PAL.caption)
+  y = y + 18 * s
+  local on, changed = Kit.checkbox(x, y, math.min(w, 420 * s), 28 * s, Se.enabled(S.project),
+    "Use seasons in this mod")
+  if changed and Se.setEnabled(S.project, on) then App.markDirty() end
+  y = y + 34 * s
+  if not Se.enabled(S.project) then
+    Kit.text("micro", "Off: the game looks and plays the same all year.", x, y, PAL.faint)
+    return y + 22 * s
+  end
+
+  -- How the season is told
+  local cx, left = x + 96 * s, x + 96 * s
+  local function chip(label, selected, tooltip)
+    local cw = (#label * 7 + 26) * s
+    if cx + cw > x + w and cx > left then cx, y = left, y + 30 * s end
+    local hit = Kit.chip(cx, y, cw, 24 * s, label, selected, PAL.blue, nil, tooltip)
+    cx = cx + cw + 6 * s
+    return hit
+  end
+  Kit.text("small", "Seasons", x, y + 4 * s, PAL.text)
+  if chip("Every month", cfg.mode == "monthly", "A new season every month, as in Black and White") then put("mode", "monthly") end
+  if chip("Real seasons", cfg.mode == "months", "By the month, like the real world") then put("mode", "months") end
+  if chip("Every few days", cfg.mode == "days", "A new season every few days, all year round") then put("mode", "days") end
+  y = y + 32 * s
+  if cfg.mode == "months" then
+    cx = left
+    Kit.text("small", "Half", x, y + 4 * s, PAL.text)
+    if chip("North", cfg.hemisphere == "north", "Winter in December, January and February") then put("hemisphere", "north") end
+    if chip("South", cfg.hemisphere == "south", "Winter in June, July and August") then put("hemisphere", "south") end
+    y = y + 32 * s
+  elseif cfg.mode == "days" then
+    Kit.text("small", "Days each", x, y + 6 * s, PAL.text)
+    local v = RegList.num(App, "g3se_days", left, y, 60 * s, 26 * s, cfg.days)
+    if v ~= cfg.days then put("days", v) end
+    y = y + 34 * s
+  end
+  Kit.text("micro", Kit.ellipsize("micro", Se.describe(S.project), w), x, y, PAL.faint)
+  y = y + 22 * s
+
+  -- What changes
+  on, changed = Kit.checkbox(x, y, math.min(w, 560 * s), 28 * s, cfg.recolour,
+    "Seasonal look: grass and leaves change colour (worked out from the player's own tilesets)")
+  if changed then put("recolour", on) end
+  y = y + 30 * s
+  if cfg.recolour then
+    on, changed = Kit.checkbox(x + 24 * s, y, math.min(w - 24 * s, 536 * s), 28 * s, cfg.footprints,
+      DN.isKanto(S.project)
+        and "Footprints in the snow in winter (FireRed / LeafGreen: needs the player's Ruby, Sapphire or Emerald import)"
+        or "Footprints in the snow in winter (the game's sand footprints)")
+    if changed then put("footprints", on) end
+    y = y + 30 * s
+  end
+  local wxOn = require("Gen3Weather").enabled(S.project)
+  on, changed = Kit.checkbox(x, y, math.min(w, 560 * s), 28 * s, cfg.weather,
+    wxOn and "Seasonal weather: only what the season would have (no snow outside winter, no storms in winter, harsh sun only in summer)"
+      or "Seasonal weather (needs Dynamic weather, GAME PATCHES > Real Time Clock)")
+  if changed then put("weather", on) end
+  y = y + 30 * s
+  if cfg.weather then
+    on, changed = Kit.checkbox(x + 24 * s, y, math.min(w - 24 * s, 536 * s), 28 * s, cfg.snow,
+      "Winter's rain falls as snow (never in a desert or an ash route)")
+    if changed then put("snow", on) end
+    y = y + 30 * s
+    on, changed = Kit.checkbox(x + 24 * s, y, math.min(w - 24 * s, 536 * s), 28 * s, cfg.heat,
+      "Heatwaves in summer: now and then, two days of harsh sun where it would be clear (daytime only)")
+    if changed then put("heat", on) end
+    y = y + 30 * s
+  end
+
+  if Se.upgrade and Se.upgrade(S.project) then App.markDirty() end
+  -- What the look does to a few typical greens
+  if cfg.recolour then
+    local greens = { { 6, 18, 6 }, { 10, 24, 8 }, { 16, 28, 10 }, { 4, 13, 9 }, { 12, 22, 14 } }
+    local sw = 16 * s
+    local col = x
+    for _, key in ipairs(SC.SEASONS) do
+      Kit.text("micro", SC.LABELS[key], col, y, PAL.text)
+      for i, g in ipairs(greens) do
+        local r, gg, b = SC.recolour(key, g[1], g[2], g[3])
+        if not r then r, gg, b = g[1], g[2], g[3] end
+        swatch(col + (i - 1) * (sw + 3 * s), y + 16 * s, sw, r / 31, gg / 31, b / 31)
+      end
+      col = col + 5 * (sw + 3 * s) + 18 * s
+    end
+    y = y + 44 * s
+  end
+
+  -- The season now, and the test season
+  local now, pinned = Se.now(S.project)
+  Kit.text("small", ("Season now: %s%s"):format(SC.LABELS[now], pinned and " (test season)" or " (your clock)"),
+    x, y, pinned and PAL.yellow or PAL.detail)
+  y = y + 24 * s
+  cx = left
+  Kit.text("small", "Test season", x, y + 4 * s, PAL.text)
+  if chip("By the clock", cfg.test == nil, "The season follows the clock, as players get it") then put("test", nil) end
+  for _, key in ipairs(SC.SEASONS) do
+    if chip(SC.LABELS[key], cfg.test == key, "Playtests are always " .. SC.LABELS[key]:lower()) then put("test", key) end
+  end
+  y = y + 32 * s
+  Kit.text("micro", cfg.test and "The game is pinned to this season -- set it back to By the clock before you share the mod."
+    or "In game, DEBUG SEASON in the mod options menu does the same while testing.", x, y,
+    cfg.test and PAL.yellow or PAL.faint)
+  return y + 24 * s
+end
+
+-- Is the mouse over the map editor's time bar?
 function M.mapBarHit(S)
   local r = S._g3DayNightBarRect
   return r ~= nil and Kit.hit(r[1], r[2], r[3], r[4])
@@ -757,14 +909,14 @@ function M.draw(S, x, y, w, h, App)
     local game = require("Generation").id(S)
     if DN.setEnabled(S.project, on, game == "firered" or game == "leafgreen") then
       App.markDirty()
-      DN.syncCrystalPopulation(S) -- Encounter tables follow the clock (GAME PATCHES)
+      DN.syncCrystalPopulation(S)
       local added = #DN.paintedBlocks(S.project) - before
       if added > 0 then S.status = ("Day and night on -- %d blocks start with the default night look"):format(added) end
     end
   end
   fy = fy + 40 * s
 
-  -- Hours.
+  -- Hours
   Kit.text("micro", "PARTS OF THE DAY  (hour it starts, 0-23)", vx, fy, PAL.caption)
   fy = fy + 16 * s
   local col = math.max(120 * s, math.floor(vw / 4))
@@ -785,7 +937,7 @@ function M.draw(S, x, y, w, h, App)
     or "Morning, day and night must start in that order.", vx, fy, okHours and PAL.faint or PAL.red)
   fy = fy + 24 * s
 
-  -- Looks.
+  -- Looks
   Kit.text("micro", "LOOKS  (every colour is multiplied by the tint; day is as the game draws it)", vx, fy, PAL.caption)
   fy = fy + 16 * s
   for i, row in ipairs({ { "morningTint", "Morning tint" }, { "nightTint", "Night tint" } }) do
@@ -809,7 +961,7 @@ function M.draw(S, x, y, w, h, App)
   end
   fy = fy + 36 * s
 
-  -- Preview and test hour.
+  -- Preview and test hour
   Kit.text("micro", "PREVIEW  (the same time shows in the map editor and GFX > Blocks)", vx, fy, PAL.caption)
   fy = fy + 16 * s
   fy = fy + M.timeBar(S, App, vx, fy, math.min(vw, 620 * s)) + 12 * s
@@ -829,9 +981,14 @@ function M.draw(S, x, y, w, h, App)
   Kit.text("micro", cfg.testHour and "The game is pinned to this hour -- clear it before you share the mod."
     or "Empty: the game uses the device's clock.", vx + 166 * s, fy + 8 * s, cfg.testHour and PAL.yellow or PAL.faint)
   fy = fy + 40 * s
+  if require("Gen3Weather").enabled(S.project) then
+    fy = M.weatherTests(S, App, vx, fy, vw) + 8 * s
+  end
+  if DN.enabled(S.project) then
+    fy = M.seasons(S, App, vx, fy, vw) + 8 * s
+  end
 
-  -- Wild encounters with lists of their own for a part of the day.
-  -- one row per map and kind: "morning / day / night"
+  -- Wild encounters with lists of their own for a part of the day
   local timed, seen = {}, {}
   for _, e in ipairs(DN.timeTables(S.project)) do
     local key = e.id .. "|" .. e.kind
@@ -865,7 +1022,7 @@ function M.draw(S, x, y, w, h, App)
     fy = fy + 28 * s
   end
   fy = fy + 8 * s
-  -- Night look: blocks with pixels of their own night colour.
+  -- Night look
   local painted = DN.paintedBlocks(S.project)
   Kit.text("micro", ("NIGHT LOOK  (%d blocks)"):format(#painted), vx, fy + 6 * s, PAL.caption)
   if #painted > 0 then removeAllButton(S, App, vx + vw - 210 * s, fy, 210 * s, 24 * s) end
@@ -903,7 +1060,7 @@ function M.draw(S, x, y, w, h, App)
     fy = fy + 28 * s
   end
 
-  -- Lit colours (the earlier, whole-colour way): still honoured.
+  -- Lit colours
   local lit = DN.litList(S.project)
   if #lit > 0 then
     fy = fy + 8 * s

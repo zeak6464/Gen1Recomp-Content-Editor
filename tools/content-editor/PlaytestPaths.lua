@@ -13,6 +13,22 @@ function PlaytestPaths.linkedRuntime(envRoot, selectedRoot, savedRoot, mountedRo
   end
 end
 
+-- The newest game update the launcher installed (updates/gen1recomp-X.Y.Z.love)
+-- from a list of file names, or nil. Mods are played on that build, so a
+-- Playtest runs on it too: the runtime pinned in the editor's source tree can
+-- be months older and draw nothing of maps made with newer features.
+function PlaytestPaths.newestUpdate(names)
+  local best, bestKey
+  for _, name in ipairs(names or {}) do
+    local a, b, c = tostring(name):match("^gen1recomp%-(%d+)%.(%d+)%.(%d+)%.love$")
+    if a then
+      local key = tonumber(a) * 1e8 + tonumber(b) * 1e4 + tonumber(c)
+      if not bestKey or key > bestKey then best, bestKey = name, key end
+    end
+  end
+  return best
+end
+
 function PlaytestPaths.absoluteFromRoot(path, root)
   path = tostring(path or "")
   local windowsAbsolute = path:match("^%a:[/\\]") ~= nil

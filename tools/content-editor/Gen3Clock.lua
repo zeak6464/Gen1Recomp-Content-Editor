@@ -1,4 +1,4 @@
--- The real time clock for scripts (FireRed / LeafGreen): a game action
+-- The real time clock for scripts (every Gen 3 game): a game action
 -- (special) that reads the clock, so events can tell the time and act on the
 -- day and the time.
 --
@@ -13,6 +13,12 @@
 -- hours for morning / day / night are used, and a pinned test hour too
 -- (GFX > Day & night). The engine isn't changed: the action is added to the
 -- game's list of specials when the mod loads (main.lua).
+--
+-- Ruby, Sapphire and Emerald have a clock of their own: the device's time,
+-- less what the player set on the bedroom clock. There this clock follows
+-- it (M.NOW), so the time, the day and the date here always agree with the
+-- wall clock, berries, tides and evolutions. FireRed and LeafGreen have no
+-- clock to set and use the device's time as it is.
 
 local M = {}
 
@@ -32,7 +38,33 @@ function M.compile(project)
     testHour = DN.enabled(project) and tonumber(s.testHour) or nil }
 end
 
---- The clock for time `t` (os.date("*t")) and settings `cfg`: the strings
+--- The time now, as os.date("*t") gives it (hour, min, sec, wday, day,
+-- month, year): the device's time, moved by the player's bedroom clock on
+-- games that have one. The date moves with it by the shorter way round: set
+-- two hours back, 1 AM on Tuesday is 11 PM on Monday. Second result: true
+-- when the game's own clock was used. Shared with the game side and with
+-- day and night (Gen3DayNightRuntime).
+M.NOW = [=[
+function()
+  local t=os.date("*t")
+  local okR,Rtc=pcall(require,"src.core.game3.rtc")
+  local okG,Game=pcall(require,"src.core.game3.runtime")
+  local session=okG and type(Game)=="table" and Game.getSession and Game.getSession() or nil
+  if not (okR and type(Rtc)=="table" and type(session)=="table") then return t,false end
+  local ok,lt=pcall(function()
+    if not Rtc.enabled(session) then return nil end
+    return Rtc.calcTimeDifferenceRtc(Rtc.getInfo(session),session.localTimeOffset or Rtc.newTime(0,0,0,0))
+  end)
+  if not ok or type(lt)~="table" then return t,false end
+  local pc=t.hour*3600+t.min*60+t.sec
+  local game=(lt.hours%24)*3600+(lt.minutes%60)*60+(lt.seconds%60)
+  local d=(pc-game)%86400
+  if d>43200 then d=d-86400 end
+  if d==0 then return t,true end
+  return os.date("*t",os.time(t)-d),true
+end]=]
+
+--- The clock for time `t` (M.NOW's) and settings `cfg`: the strings
 -- and the numbers the action gives the script. Shared with the game side.
 M.READ = [=[
 function(t, cfg, DAYS, MONTHS)
@@ -56,13 +88,17 @@ function M.emit(project, encode, out)
     .. "  local clockRead=" .. M.READ .. "\n"
     .. "  local clockDays=" .. encode(M.DAYS) .. "\n"
     .. "  local clockMonths=" .. encode(M.MONTHS) .. "\n"
+    .. "  clockCfg.now=" .. M.NOW .. "\n"
     .. ([=[
   -- Real time clock: special %d "Read the clock" (Gen3Clock.lua).
   mod.events:on("game.ready",function()
     local okN,Natives=pcall(require,"src.core.game3.scripting.natives")
     if not okN or type(Natives)~="table" or type(Natives.ALLOW)~="table" then return end
+    -- The game's own list is filled in first: filling it in later would
+    -- drop this action (Ruby, Sapphire, Emerald).
+    if type(Natives.ensureBound)=="function" then pcall(Natives.ensureBound) end
     Natives.ALLOW["special:%d"]=function(ctx,adapters)
-      local c=clockRead(os.date("*t"),clockCfg,clockDays,clockMonths)
+      local c=clockRead(clockCfg.now(),clockCfg,clockDays,clockMonths)
       for i,s in ipairs(c.strings) do
         if ctx and ctx.stringVars then ctx.stringVars[i]=s end
         if adapters and adapters.setStringVar then pcall(adapters.setStringVar,i,s) end

@@ -1782,6 +1782,8 @@ end
 -- Gold also ignores field.boot spawn/money, so those ride the same hook.
 function ModWriter.emitNewGameStart(out, project, gen2)
   local boot = project and project.boot
+  local g3 = ({ emerald = true, ruby = true, sapphire = true, firered = true, leafgreen = true })[project and (project.game or project.version) or ""]
+  if type(boot) == "table" and g3 then boot = require("Gen3Workbench").bootFor(project) end
   if type(boot) ~= "table" then return end
 
   local inv = ModWriter.bootItemMap(boot.startItems)
