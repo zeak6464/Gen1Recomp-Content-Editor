@@ -49,8 +49,10 @@ if not defined LOVE_EXE (
   pause
   exit /b 1
 )
+REM The path is quoted in the message below: a bracket in the folder name
+REM would otherwise end the block early and stop this script.
 if not exist "%EDITOR_SOURCE%\main.lua" (
-  echo main.lua is missing from %EDITOR_SOURCE%
+  echo main.lua is missing from "%EDITOR_SOURCE%"
   pause
   exit /b 1
 )
