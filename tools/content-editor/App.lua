@@ -1255,6 +1255,48 @@ local function resolveLoveExe(searchRoots)
   return "love", false
 end
 
+-- The ROM imports this project's playtest needs that are only in the game
+-- launcher's folder (PlaytestImports): a list of { version, from, to }.
+local function playtestImportPlan()
+  local ok, plan = pcall(function()
+    local Imports = require("PlaytestImports")
+    local version = S.version or "red"
+    if not (GameVersion.VERSIONS and GameVersion.VERSIONS[version]) then version = "red" end
+    local project = S.project or {}
+    local function on(name, fn)
+      local okM, m = pcall(require, name)
+      return okM and type(m) == "table" and type(m[fn]) == "function" and m[fn](project) and true or false
+    end
+    local kanto = version == "firered" or version == "leafgreen"
+    local links = {
+      fr = project.gen3FrLink == true,
+      em = project.gen3EmLink == true,
+      hoenn = kanto and (on("Gen3Weather", "wanted") or on("Gen3Season", "wanted")),
+    }
+    local roots = {}
+    local prefs = DataSource.loadPrefs()
+    if prefs and prefs.recompRoot then roots[#roots + 1] = prefs.recompRoot end
+    local mounted = DataSource.mountedRecompRoot and DataSource.mountedRecompRoot()
+    if mounted then roots[#roots + 1] = mounted end
+    for _, root in ipairs(DataSource.sharedCacheRoots()) do roots[#roots + 1] = root end
+    return Imports.plan({
+      saveDir = love.filesystem.getSaveDirectory(),
+      roots = roots,
+      groups = Imports.groups(version, links),
+      prefixOf = function(v)
+        local okP, prefix = pcall(GameVersion.cachePrefix, v)
+        return okP and prefix or ""
+      end,
+      exists = function(path)
+        local f = io.open(path, "rb")
+        if f then f:close(); return true end
+        return false
+      end,
+    })
+  end)
+  return ok and type(plan) == "table" and plan or {}
+end
+
 local playtestArmed = 0
 
 function App.playtestMod(eventRequest)
@@ -1270,6 +1312,23 @@ function App.playtestMod(eventRequest)
   -- Hand-written mods need a fresh editor_apply.lua even when the project
   -- is not marked dirty (first playtest after a Save-format change).
   if (anyDirty(S) or S.project._protectMain) and not App.save() then return false end
+  -- Imports made in the game's launcher are copied to where a playtest reads
+  -- them, on the next frames so this message is on screen while it copies.
+  if not (S._playtestImports and S._playtestImports.done) then
+    local plan = playtestImportPlan()
+    if #plan > 0 then
+      local names = {}
+      for i, entry in ipairs(plan) do
+        local okL, info = pcall(GameVersion.info, entry.version)
+        names[i] = okL and info and info.label or entry.version
+      end
+      S._playtestImports = { plan = plan, wait = 2, request = eventRequest }
+      playtestArmed = 0
+      return say("Copying your " .. table.concat(names, " and ")
+        .. " import for Playtest (first time only)...")
+    end
+  end
+  S._playtestImports = nil
   local id = S.project.id
   -- Older editor saves can already contain the Map Builder transform without
   -- its required filesystem capability.  Repair that manifest before either
@@ -1615,6 +1674,24 @@ end
 function App.update(dt)
   if S and S.nativeProfileJob then require('NativeMapProfiles3D').update(S) end
   if not S then return end
+  if S._playtestImports and not S._playtestImports.done then
+    local job = S._playtestImports
+    job.wait = job.wait - 1
+    if job.wait <= 0 then
+      local ok, err = require("PlaytestImports").copy(job.plan, require("ProcessRunner").run,
+        package.config:sub(1, 1) == "\\")
+      DataSource.forgetCacheChecks()
+      if ok then
+        job.done = true
+        App.playtestMod(job.request)
+        if S and S._playtestImports == job then S._playtestImports = nil end
+      else
+        S._playtestImports = nil
+        say("Playtest: " .. tostring(err))
+      end
+    end
+    return
+  end
   if S._gameSwitch then
     local job = S._gameSwitch
     if not job.commit then
