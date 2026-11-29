@@ -10,6 +10,7 @@ if (Test-Path -LiteralPath $Marker) { exit 0 }
 if ((Test-Path -LiteralPath $Runtime) -and (Get-ChildItem -LiteralPath $Runtime -Force | Select-Object -First 1)) {
   if (Test-Path -LiteralPath $Flag) {
     # An earlier download that did not finish.
+    Write-Host "Clearing an unfinished download..."
     Remove-Item -LiteralPath $Runtime -Recurse -Force
   } else {
     throw "runtime\gen1recomp is incomplete but not empty. Delete it and start again."
@@ -45,11 +46,12 @@ if ((Test-Path -LiteralPath (Join-Path $Root ".git")) -and (Get-Command git -Err
   # Unpacked file by file, straight into runtime\gen1recomp. Expand-Archive
   # unpacks into a folder named after the whole commit id first, which takes
   # paths past the 260 characters Windows allows from an ordinary folder.
-  Write-Host "Unpacking..."
+  Write-Host "Unpacking (about 12,000 files, this can take a few minutes; leave this window open)..."
   Add-Type -AssemblyName System.IO.Compression.FileSystem
   New-Item -ItemType Directory -Force -Path $Runtime | Out-Null
   Set-Content -LiteralPath $Flag -Value "download in progress"
   $skipped = 0
+  $done = 0
   $tooLong = $null
   $markerEntry = $null
   $archive = [IO.Compression.ZipFile]::OpenRead($zip)
@@ -71,6 +73,8 @@ if ((Test-Path -LiteralPath (Join-Path $Root ".git")) -and (Get-Command git -Err
       }
       if ($rel -eq "src/core/GameVersion.lua") { $markerEntry = $entry; continue }
       Expand-Entry $entry $target
+      $done++
+      if ($done % 2000 -eq 0) { Write-Host "  $done files..." }
     }
     if ($tooLong) {
       throw "This folder's path is too long for Windows to unpack the runtime into. Move the editor to a short path such as C:\Gen1RecompEditor and start it again."
