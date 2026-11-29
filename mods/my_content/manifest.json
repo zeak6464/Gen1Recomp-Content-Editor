@@ -6,7 +6,7 @@
   "entry": "main.lua",
   "profile": "content",
   "game_version": ">=0.0.0-dev+bf3171d580c2 <1.0.0",
-  "games": ["emerald"],
+  "games": ["sapphire"],
   "gen2compat": false,
   "category": "GAMEPLAY",
   "priority": 100,

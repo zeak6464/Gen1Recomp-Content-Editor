@@ -1,22 +1,5 @@
--- Day and night for FireRed projects: a Crystal-style clock (the device's
--- own time and weekday), morning / day / night looks on outdoor maps, and
--- colours that stay lit at night (windows, lamps, signs).
---
--- Settings live in project.gen3DayNight:
---   { enabled = true, morning = hour, day = hour, night = hour, blend = minutes,
---     morningTint = "rrggbb", nightTint = "rrggbb", testHour = hour or nil,
---     lit = { [pair] = { ["<palette>/<colour>"] = true } },
---     paint = { [pair] = { ["<block>"] = { px = 256 chars, cols = { "rrggbb", ... } } } },
---     encounters = { [table id] = { [period] = { [kind] = { rate =, slots = } } } } }
--- `paint` is the night look drawn pixel by pixel: in `px`, "." keeps the
--- pixel (it just darkens with the night tint) and "1"-"9", "a"-"z" pick a
--- colour from `cols` that the pixel shows at night instead, untinted.
--- `encounters` are wild tables by part of the day (Crystal's morning / day /
--- night grass): a kind (land, water, rocks, fishing) given lists of its own
--- gets one for each part and its all-day list is off; kinds without keep
--- their all-day list.
--- Only what differs from Gen3DayNightCore.DEFAULTS is stored. The rules
--- themselves are in Gen3DayNightCore; the game side is Gen3DayNightRuntime.
+-- Day and night for Gen 3 projects (GFX > Day & night)
+
 local Core = require("Gen3DayNightCore")
 
 local M = {}
@@ -29,9 +12,7 @@ local function own(project)
   return project.gen3DayNight
 end
 
--- Encounter tables' mark on one of Crystal's FireRed tables:
--- { id = the table id the Encounters list shows (ROUTE_1 for FR_ROUTE_1),
---   cleared = true once you've put it back on its all-day list }, or nil.
+-- Mark on an encounter table filled in from Crystal
 local function crystalMark(project, targetId)
   return ((((project or {}).gen3DayNight or {}).crystalFilled) or {})[targetId]
 end
@@ -65,33 +46,155 @@ function M.enabled(project)
   return ((project or {}).gen3DayNight or {}).enabled == true
 end
 
---- Turn day and night on or off. Turning it on in a project with no night
--- looks yet starts from the default ones (Gen3DayNightDefaults).
--- `kanto` = false (Emerald): the defaults and Crystal's lists are FireRed's,
--- so Encounter tables stay off and no default looks are added.
+-- Turn day and night on or off
 function M.setEnabled(project, on, kanto)
   kanto = kanto ~= false
   if M.enabled(project) == (on == true) then return false end
   own(project).enabled = on == true or nil
-  if on then project.gen3DayNight.encountersOff = (not kanto) or nil end -- Encounter tables come on with the clock
-  if on and kanto and not (project.gen3DayNight.paint and next(project.gen3DayNight.paint)) then
+  if on then project.gen3DayNight.encountersOff = nil end -- Encounter tables come on with the clock
+  if on and (kanto or next(M.defaultLooks(project))) and not (project.gen3DayNight.paint and next(project.gen3DayNight.paint)) then
     M.addDefaultLooks(project)
   end
   tidy(project)
   return true
 end
 
---- The default night looks: { [pair] = { ["<block>"] = { px =, cols = } } }.
-function M.defaultLooks()
-  local ok, looks = pcall(require, "Gen3DayNightDefaults")
-  return ok and type(looks) == "table" and looks or {}
+-- Is this a FireRed / LeafGreen project?
+local function gameOf(project)
+  return tostring(require("Generation").versionId(project or {}) or ""):lower()
 end
 
---- Give every block in the defaults that has no night look its default one;
--- blocks with a look of their own keep it. Returns how many were added.
+function M.isKanto(project)
+  return not require("Generation").isRseId(gameOf(project))
+end
+
+-- Tileset names that differ between FireRed and LeafGreen
+M.LEAFGREEN_TILESET_SHIFT = -0x20
+
+-- A FireRed tileset pair's name on LeafGreen
+function M.leafGreenPair(pair)
+  return (tostring(pair):gsub("rom_(%x%x%x%x%x%x%x%x)", function(hex)
+    return ("rom_%08x"):format(tonumber(hex, 16) + M.LEAFGREEN_TILESET_SHIFT)
+  end))
+end
+
+local leafGreenLooks = {}
+
+-- A file of looks under the tileset names of the project's game
+local function looksFor(file, project)
+  local ok, looks = pcall(require, file)
+  if not ok or type(looks) ~= "table" then return {} end
+  if not M.isKanto(project) then return {} end
+  if gameOf(project) ~= "leafgreen" then return looks end
+  if not leafGreenLooks[file] then
+    leafGreenLooks[file] = {}
+    for pair, set in pairs(looks) do leafGreenLooks[file][M.leafGreenPair(pair)] = set end
+  end
+  return leafGreenLooks[file]
+end
+
+-- The default night looks
+function M.defaultLooks(project)
+  local game = gameOf(project)
+  if game == "emerald" then
+    -- Emerald
+    local ok, looks = pcall(require, "Gen3DayNightHoennDefaults")
+    return ok and type(looks) == "table" and looks or {}
+  elseif game == "ruby" or game == "sapphire" then
+    -- Ruby / Sapphire
+    local ok, looks = pcall(require, "Gen3DayNightRubyDefaults")
+    return ok and type(looks) == "table" and looks or {}
+  end
+  return looksFor("Gen3DayNightDefaults", project)
+end
+
+-- Default looks that were removed or redrawn
+function M.retiredLooks(project)
+  local game = gameOf(project)
+  if game == "ruby" or game == "sapphire" then
+    local ok, looks = pcall(require, "Gen3DayNightRubyRetired")
+    return ok and type(looks) == "table" and looks or {}
+  end
+  return looksFor("Gen3DayNightRetired", project)
+end
+
+-- Every set of retired looks, oldest first
+function M.retiredSets(project)
+  local sets = { M.retiredLooks(project) }
+  local game = gameOf(project)
+  if game ~= "ruby" and game ~= "sapphire" and game ~= "emerald" then
+    for i = 2, 99 do
+      local file = "Gen3DayNightRetired" .. i
+      if not pcall(require, file) then break end
+      sets[#sets + 1] = looksFor(file, project)
+    end
+  end
+  return sets
+end
+
+-- Bring a project's unchanged old default looks up to date
+function M.retireLooks(project)
+  local d = (project or {}).gen3DayNight
+  if not (d and d.paint) then return 0 end
+  local n = 0
+  local defaults = M.defaultLooks(project)
+  for _, retired in ipairs(M.retiredSets(project)) do
+  for pair, set in pairs(retired) do
+    local mine = d.paint[pair]
+    if mine then
+      for mid, rec in pairs(set) do
+        local have = mine[tostring(mid)]
+        if type(have) == "table" and have.px == rec.px
+            and table.concat(have.cols or {}, ",") == table.concat(rec.cols, ",") then
+          local now = (defaults[pair] or {})[mid] -- redrawn: follow it; gone: clear
+          if now then
+            local cols = {}
+            for i, c in ipairs(now.cols) do cols[i] = c end
+            mine[tostring(mid)] = { px = now.px, cols = cols }
+          else
+            mine[tostring(mid)] = nil
+          end
+          n = n + 1
+        end
+      end
+    end
+  end
+  end
+  if n > 0 then
+    M.paintRevision = (M.paintRevision or 0) + 1
+    for pair, set in pairs(d.paint) do if not next(set) then d.paint[pair] = nil end end
+    if not next(d.paint) then d.paint = nil end
+  end
+  return n
+end
+
+-- Move a LeafGreen project's looks stored under FireRed tileset names
+function M.repairLeafGreenLooks(project)
+  local d = (project or {}).gen3DayNight
+  if not (d and d.paint) or gameOf(project) ~= "leafgreen" then return false end
+  local ok, looks = pcall(require, "Gen3DayNightDefaults")
+  if not ok or type(looks) ~= "table" then return false end
+  local changed = false
+  for pair in pairs(looks) do
+    local to = M.leafGreenPair(pair)
+    local from = d.paint[pair]
+    if to ~= pair and from then
+      local set = d.paint[to] or {}
+      for id, rec in pairs(from) do if set[id] == nil then set[id] = rec end end
+      d.paint[to], d.paint[pair] = set, nil
+      changed = true
+    end
+  end
+  if changed then M.paintRevision = (M.paintRevision or 0) + 1 end
+  return changed
+end
+
+-- Give every block in the defaults that has no night look its default one
 function M.addDefaultLooks(project)
   local n = 0
-  for pair, set in pairs(M.defaultLooks()) do
+  M.repairLeafGreenLooks(project)
+  M.retireLooks(project)
+  for pair, set in pairs(M.defaultLooks(project)) do
     for mid, rec in pairs(set) do
       if not M.hasNightPixels(project, pair, mid) then
         local d = own(project)
@@ -109,16 +212,16 @@ function M.addDefaultLooks(project)
   return n
 end
 
---- How many default night looks the project doesn't have.
+-- How many default night looks the project doesn't have
 function M.missingDefaultLooks(project)
   local n = 0
-  for pair, set in pairs(M.defaultLooks()) do
+  for pair, set in pairs(M.defaultLooks(project)) do
     for mid in pairs(set) do if not M.hasNightPixels(project, pair, mid) then n = n + 1 end end
   end
   return n
 end
 
---- The settings in effect (defaults filled in).
+-- The settings in effect (defaults filled in)
 function M.settings(project)
   local out = {}
   for k, v in pairs(Core.DEFAULTS) do out[k] = v end
@@ -129,7 +232,7 @@ function M.settings(project)
   return out
 end
 
---- Change one setting; back to its default removes it.
+-- Change one setting
 function M.set(project, key, value)
   if value == Core.DEFAULTS[key] then value = nil end
   local d = own(project)
@@ -148,7 +251,7 @@ function M.isLit(project, pair, pal, colour)
   return set ~= nil and set[litKey(pal, colour)] == true
 end
 
---- Turn "stays lit at night" on or off for one palette colour of a tileset.
+-- Turn "stays lit at night" on or off for one palette colour of a tileset
 function M.setLit(project, pair, pal, colour, on)
   if colour == 0 or M.isLit(project, pair, pal, colour) == (on == true) then return false end
   local d = own(project)
@@ -159,7 +262,7 @@ function M.setLit(project, pair, pal, colour, on)
   return true
 end
 
---- Every lit colour: { {pair=, pal=, colour=}, ... }, sorted.
+-- Every lit colour
 function M.litList(project)
   local out = {}
   for pair, set in pairs((((project or {}).gen3DayNight or {}).lit) or {}) do
@@ -176,8 +279,7 @@ function M.litList(project)
   return out
 end
 
---- How many pixels of the tileset's saved blocks use a palette colour (a
--- lit colour that is also used elsewhere lights that up too).
+-- How many pixels of the tileset's saved blocks use a palette colour
 function M.colourUses(S, pair, pal, colour)
   local pack = require("Gen3Blocks").pack(S, pair)
   if not pack then return 0 end
@@ -193,7 +295,7 @@ end
 local DIGITS = "123456789abcdefghijklmnopqrstuvwxyz"
 M.MAX_NIGHT_COLOURS = #DIGITS
 
---- A block's night colours: { [pixel 1-256] = "rrggbb" }.
+-- A block's night colours
 function M.nightPixels(project, pair, mid)
   local rec = ((((project or {}).gen3DayNight or {}).paint or {})[pair] or {})[tostring(mid)]
   local out = {}
@@ -209,8 +311,7 @@ function M.hasNightPixels(project, pair, mid)
   return ((((project or {}).gen3DayNight or {}).paint or {})[pair] or {})[tostring(mid)] ~= nil
 end
 
---- Give pixels (a list of 1-256) a night colour ("rrggbb"), or nil to put
--- them back to normal. Returns true when something changed.
+-- Give pixels a night colour, or nil to clear it
 function M.setNightPixels(project, pair, mid, pixels, colour)
   if colour ~= nil then
     colour = tostring(colour):lower():gsub("^#", "")
@@ -240,8 +341,7 @@ function M.setNightPixels(project, pair, mid, pixels, colour)
   return true
 end
 
---- A block was turned a quarter turn clockwise (GFX > Blocks > Rotate
--- block): its night colours turn with it. Returns true when it had any.
+-- A block was rotated: turn its night look too
 function M.rotateNightPixels(project, pair, mid)
   local rec = ((((project or {}).gen3DayNight or {}).paint or {})[pair] or {})[tostring(mid)]
   if not rec or type(rec.px) ~= "string" or #rec.px ~= 256 then return false end
@@ -257,8 +357,7 @@ function M.rotateNightPixels(project, pair, mid)
   return true
 end
 
---- A block was flipped (GFX > Blocks > H-flip block / V-flip block): its
--- night colours flip with it. Returns true when it had any.
+-- A block was flipped: flip its night look too
 function M.flipNightPixels(project, pair, mid, horizontal)
   local rec = ((((project or {}).gen3DayNight or {}).paint or {})[pair] or {})[tostring(mid)]
   if not rec or type(rec.px) ~= "string" or #rec.px ~= 256 then return false end
@@ -274,7 +373,7 @@ function M.flipNightPixels(project, pair, mid, horizontal)
   return true
 end
 
---- Every painted block: { {pair=, mid=}, ... }.
+-- Every painted block
 function M.paintedBlocks(project)
   local out = {}
   for pair, set in pairs((((project or {}).gen3DayNight or {}).paint) or {}) do
@@ -284,7 +383,7 @@ function M.paintedBlocks(project)
   return out
 end
 
---- A block's finished day picture: { [1-256] = {r, g, b} (0-1) or false }.
+-- A block's finished day picture
 function M.dayPixels(S, pair, mid)
   local Blocks = require("Gen3Blocks")
   local def = Blocks.definition(S, pair, mid)
@@ -297,7 +396,7 @@ function M.dayPixels(S, pair, mid)
     local v = (o and o[i] and o[i] % 16 ~= 0) and o[i] or u[i]
     local c = v and v % 16 ~= 0 and pack.rgb[math.floor(v / 16)] and pack.rgb[math.floor(v / 16)][v % 16]
     if not c and v and u[i] then
-      -- colour 0 of the bottom layer shows the palette's backdrop
+      -- colour 0 of the bottom layer is the backdrop
       c = pack.rgb[math.floor(u[i] / 16)] and pack.rgb[math.floor(u[i] / 16)][u[i] % 16]
     end
     out[i] = c and { c[1] / 255, c[2] / 255, c[3] / 255 } or false
@@ -306,7 +405,7 @@ function M.dayPixels(S, pair, mid)
 end
 
 local overlays = {}
---- A 16x16 image of a block's night pixels (transparent elsewhere), or nil.
+-- A 16x16 image of a block's night pixels (transparent elsewhere), or nil
 function M.nightOverlay(S, pair, mid)
   local rec = ((((S.project or {}).gen3DayNight or {}).paint or {})[pair] or {})[tostring(mid)]
   if not rec then return nil end
@@ -325,19 +424,13 @@ function M.nightOverlay(S, pair, mid)
 end
 
 -- Finding similar blocks -------------------------------------------------------
---
--- A block with a night look teaches the rule: each day colour it changed
--- turns into its night colour, and the colours right next to those pixels
--- (a window's frame) mark where the rule applies. In another block, a patch
--- of those day colours is lit when at least 60% of what borders it (inside
--- the block) is frame -- windows yes, blue roofs and water no.
 
 local function hexOf(c)
   return c and ("%02x%02x%02x"):format(math.floor(c[1] * 255 + 0.5), math.floor(c[2] * 255 + 0.5),
     math.floor(c[3] * 255 + 0.5)) or nil
 end
 
---- What a reference block's night look does: { map = {day -> night}, frame = {colour = true} }.
+-- What a reference block's night look does
 function M.learn(S, pair, mid)
   local day = M.dayPixels(S, pair, mid)
   local night = M.nightPixels(S.project, pair, mid)
@@ -374,7 +467,7 @@ end
 M.FRAME_SHARE = 0.6
 M.MIN_PATCH = 4 -- pixels; smaller specks are left alone
 
---- The pixels of a block the rule lights: { [pixel] = "rrggbb" }, and how many.
+-- The pixels of a block the rule lights
 function M.matchBlock(S, rule, pair, mid, opts)
   opts = opts or {}
   local share, minPatch = opts.share or M.FRAME_SHARE, opts.minPatch or M.MIN_PATCH
@@ -412,7 +505,7 @@ function M.matchBlock(S, rule, pair, mid, opts)
   return out, total
 end
 
---- Tilesets that outdoor maps use (where night shows).
+-- Tilesets that outdoor maps use
 function M.outdoorPairs(S)
   local ids, usedBy = require("Gen3Blocks").pairs(S)
   local out = {}
@@ -430,7 +523,7 @@ end
 
 M.LOOSE = { share = 0.4, minPatch = 2 } -- "Looser match"
 
---- Every distinct rule taught by the given examples ({pair=, mid=} each).
+-- Every distinct rule from the examples
 function M.rules(S, examples)
   local out, seen = {}, {}
   for _, e in ipairs(examples) do
@@ -447,9 +540,7 @@ function M.rules(S, examples)
   return out
 end
 
---- Blocks like the examples, in `pairList`:
--- { {pair=, mid=, pixels=, count=, already=}, ... }. `examples` is a list of
--- {pair=, mid=} (blocks with a night look); `opts` = { share=, minPatch= }.
+-- Blocks like the examples
 function M.findSimilarTo(S, examples, pairList, opts)
   local rules = M.rules(S, examples)
   if #rules == 0 then return nil, "Give a block a night look first -- it's the example." end
@@ -475,7 +566,7 @@ function M.findSimilarTo(S, examples, pairList, opts)
   return out, nil, #rules
 end
 
---- Blocks like one reference block (see M.findSimilarTo).
+-- Blocks like one reference block
 function M.findSimilar(S, refPair, refMid, pairList, opts)
   if not M.learn(S, refPair, refMid) then return nil, "Give this block a night look first -- it's the example." end
   return M.findSimilarTo(S, { { pair = refPair, mid = refMid } }, pairList, opts)
@@ -486,12 +577,7 @@ local function luminance(hex)
   return 0.299 * r + 0.587 * g + 0.114 * b
 end
 
---- Light pixels of a block the search missed, the way an example is lit:
--- the chosen pixels' day colours, darkest to brightest, take the example's
--- night colours in the same order (so a window with other blues still gets
--- the example's gradient). likeExample only works it out: { [pixel] =
--- "rrggbb" } and how many; lightLikeExample writes it into the block.
--- Both return nil and why when they can't.
+-- Light pixels of a block the search missed
 function M.likeExample(S, pair, mid, pixels, exPair, exMid)
   local rule = M.learn(S, exPair, exMid)
   if not rule then return nil, "The example has no night look" end
@@ -528,7 +614,7 @@ function M.lightLikeExample(S, pair, mid, pixels, exPair, exMid)
   return n
 end
 
---- Take a block's night look away: the whole block darkens at night again.
+-- Take a block's night look away
 function M.clearNightLook(project, pair, mid)
   if not M.hasNightPixels(project, pair, mid) then return false end
   local d = own(project)
@@ -538,7 +624,7 @@ function M.clearNightLook(project, pair, mid)
   return true
 end
 
---- Take every night look away. Returns how many blocks had one.
+-- Take every night look away
 function M.clearAllNightLooks(project)
   local n = #M.paintedBlocks(project)
   if n == 0 then return 0 end
@@ -548,7 +634,7 @@ function M.clearAllNightLooks(project)
   return n
 end
 
---- Give a found block its night pixels. Returns true when something changed.
+-- Give a found block its night pixels
 function M.applySimilar(project, item)
   local byColour = {}
   for i, c in pairs(item.pixels) do
@@ -562,8 +648,7 @@ function M.applySimilar(project, item)
   return changed
 end
 
---- Map editor: draw the night pixels of the visible cells (call after the
--- tiles, with the preview shader off).
+-- Map editor
 function M.drawMapNight(S, source, x0, y0, x1, y1, cell)
   if not M.previewIsNight(S) or not ((S.project.gen3DayNight or {}).paint) then return end
   love.graphics.setColor(1, 1, 1, 1)
@@ -579,8 +664,7 @@ function M.drawMapNight(S, source, x0, y0, x1, y1, cell)
   end
 end
 
---- A map's cells whose block has a night look: { {x, y, pair, block}, ... },
--- remembered until the night look or the map changes.
+-- A map's cells whose block has a night look
 local paintedCellCache = {}
 function M.paintedCells(S, mapId)
   local p = S.project or {}
@@ -620,8 +704,7 @@ function M.paintedCells(S, mapId)
   return cells
 end
 
---- World view: draw a map's night pixels into its box (x, y, w wide), when
--- the preview time is night.
+-- World view
 function M.drawWorldNight(S, mapId, x, y, w)
   if not M.previewIsNight(S) then return end
   local cells = M.paintedCells(S, mapId)
@@ -634,7 +717,7 @@ function M.drawWorldNight(S, mapId, x, y, w)
   end
 end
 
---- Is the preview time in the night part (when night pixels show)?
+-- Is the preview time at night?
 function M.previewIsNight(S)
   local h = M.previewHour(S)
   if not h then return false end
@@ -657,15 +740,13 @@ local function copyArea(area)
 end
 M.copyArea = copyArea
 
---- An encounter table's own list for one part of the day, or nil (the
--- table's usual list is used then).
+-- An encounter table's own list for one part of the day, or nil
 function M.timeArea(project, id, period, kind)
   local t = ((((project or {}).gen3DayNight or {}).encounters or {})[id] or {})[period]
   return t and t[kind] or nil
 end
 
---- Give a table its own list for a part of the day (a copy of `area`), or
--- nil to go back to the usual list. Returns true when something changed.
+-- Give a table its own list for a part of the day
 function M.setTimeArea(project, id, period, kind, area)
   if not M.ENCOUNTER_KINDS[kind] or not (period == "morning" or period == "day" or period == "night") then return false end
   if area == nil and M.timeArea(project, id, period, kind) == nil then return false end
@@ -678,8 +759,7 @@ function M.setTimeArea(project, id, period, kind, area)
   return true
 end
 
---- Does this table's kind have lists of its own for the parts of the day?
--- Then its all-day list is off (while day and night is on).
+-- Does this table's kind have lists for the parts of the day?
 function M.hasTimeLists(project, id, kind)
   for _, period in ipairs(Core.PERIODS) do
     if M.timeArea(project, id, period, kind) then return true end
@@ -687,9 +767,7 @@ function M.hasTimeLists(project, id, kind)
   return false
 end
 
---- Give morning, day and night each their own list (copies of `area`, the
--- all-day list), keeping any they already have. The all-day list is off
--- from then on. Returns how many were added.
+-- Give morning, day and night each their own list
 function M.startTimeLists(project, id, kind, area)
   local n = 0
   for _, period in ipairs(Core.PERIODS) do
@@ -698,14 +776,13 @@ function M.startTimeLists(project, id, kind, area)
   return n
 end
 
---- Back to one all-day list: drop the morning, day and night lists.
+-- Back to one all-day list
 function M.clearTimeLists(project, id, kind)
   local changed = false
   for _, period in ipairs(Core.PERIODS) do
     changed = M.setTimeArea(project, id, period, kind, nil) or changed
   end
-  -- a table Encounter tables filled in, now back on its all-day list: it
-  -- isn't filled in again while Encounter tables stays on
+  -- a table filled in from Crystal, back on its all-day list
   if changed and kind == "land" then
     for _, mark in pairs(((project.gen3DayNight or {}).crystalFilled) or {}) do
       if mark.id == id then mark.cleared = true end
@@ -714,8 +791,7 @@ function M.clearTimeLists(project, id, kind)
   return changed
 end
 
---- Tables with lists of their own for some part of the day, sorted:
--- { {id=, period=, kind=}, ... }.
+-- Tables with lists of their own for some part of the day, sorted
 function M.timeTables(project)
   local out = {}
   for id, periods in pairs((((project or {}).gen3DayNight or {}).encounters) or {}) do
@@ -732,7 +808,7 @@ function M.timeTables(project)
   return out
 end
 
---- For the game: { [id] = { [period] = { [kind] = { rate, slots } } } }.
+-- For the game
 function M.compileEncounters(project)
   local out = {}
   for _, e in ipairs(M.timeTables(project)) do
@@ -745,17 +821,10 @@ end
 
 -- Pokemon Crystal's encounters (GAME PATCHES > Encounter tables) -----------------
 
---- Crystal's seven grass slots (30, 30, 20, 10, 5, 4, 1 %) spread over
--- FireRed's twelve (20, 20, 10, 10, 10, 10, 5, 5, 4, 4, 1, 1 %) with the
--- same chances: FireRed slot i shows Crystal slot CRYSTAL_SLOTS[i].
+-- Crystal's seven grass slots spread over FireRed's twelve
 M.CRYSTAL_SLOTS = { 1, 2, 1, 2, 3, 3, 4, 4, 5, 6, 5, 7 }
 
---- Encounter tables (GAME PATCHES > Real time clock): a setting of the
--- clock, so off while the clock is off, and turning the clock on turns
--- them on too (M.setEnabled). While on, FireRed's own tables get Pokemon
--- Crystal's morning / day / night lists as their own (M.populateCrystal);
--- off, those come back out (M.unpopulateCrystal) and every table uses its
--- all-day list. Lists you made yourself are kept either way.
+-- Encounter tables (GAME PATCHES > Real time clock)
 function M.encountersEnabled(project)
   return M.enabled(project) and project.gen3DayNight.encountersOff ~= true
 end
@@ -770,8 +839,7 @@ function M.setEncounters(project, on)
   return true
 end
 
---- A table that keeps its all-day list at every time, whatever the time
--- lists (yours or Crystal's) say.
+-- A table that keeps its all-day list at every time
 function M.isAllDay(project, id, kind)
   local t = ((((project or {}).gen3DayNight or {}).allDay) or {})[id]
   return t ~= nil and t[kind] == true
@@ -787,7 +855,7 @@ function M.setAllDay(project, id, kind, on)
   return true
 end
 
---- Tables kept on their all-day list: { {id=, kind=}, ... }, sorted.
+-- Tables kept on their all-day list
 function M.allDayList(project)
   local out = {}
   for id, kinds in pairs((((project or {}).gen3DayNight or {}).allDay) or {}) do
@@ -801,7 +869,7 @@ end
 M.crystalEnabled = M.encountersEnabled
 M.setCrystal = M.setEncounters
 
---- A FireRed land list from Crystal's seven { level, species } slots.
+-- A FireRed land list from Crystal's seven { level, species } slots
 function M.crystalArea(slots, rate)
   local area = { rate = rate, slots = {} }
   for i, k in ipairs(M.CRYSTAL_SLOTS) do
@@ -815,7 +883,7 @@ function M.projectHasTable(project, targetId)
   local tbl = (project or {}).encounters
   if type(tbl) ~= "table" then return false end
   if tbl[targetId] then return true end
-  -- by name with spaces taken out: ROUTE19 and ROUTE_19 are one map
+  -- by name with spaces taken out
   local labels = require("Gen3Labels")
   local function norm(id)
     local ok, name = pcall(labels.map, id)
@@ -829,11 +897,11 @@ function M.projectHasTable(project, targetId)
   return false
 end
 
---- Where Crystal's lists go: FireRed's own tables, { {crystal=, id=}, ... },
--- sorted. Maps added in a mod are never touched.
+-- Where Crystal's lists go
 function M.crystalTargets(project)
   local C = require("Gen3CrystalEncounters")
   local out = {}
+  if not M.isKanto(project) then return out end
   for name, ids in pairs(C.kanto) do
     for _, id in ipairs(ids) do out[#out + 1] = { crystal = name, id = id } end
   end
@@ -841,16 +909,13 @@ function M.crystalTargets(project)
   return out
 end
 
---- For the game: { [table id] = { [period] = { land = { slots } } } }. The
--- tables keep their own encounter rate.
+-- For the game
 function M.compileCrystal(project)
   local C = require("Gen3CrystalEncounters")
   local out = {}
   for _, e in ipairs(M.crystalTargets(project)) do
     local m = C.maps[e.crystal]
-    -- only tables the editor hasn't filled in yet (older projects); filled
-    -- ones have them as their own lists, cleared ones use the all-day list,
-    -- and a table the project has its own record for is yours
+    -- only tables the editor hasn't filled in yet
     if crystalMark(project, e.id) == nil and not M.projectHasTable(project, e.id) then
       out[e.id] = {}
       for _, period in ipairs(Core.PERIODS) do
@@ -861,8 +926,7 @@ function M.compileCrystal(project)
   return out
 end
 
---- Crystal's lists for an encounter table the editor shows (matched by map
--- group and number, like the game does), or nil: name, { [period] = area }.
+-- Crystal's lists for an encounter table
 function M.crystalFor(S, id)
   local C = require("Gen3CrystalEncounters")
   local catalog = (S.data or {}).encounters or {}
@@ -882,8 +946,7 @@ function M.crystalFor(S, id)
   end
 end
 
---- Is this table filled in with Crystal's lists by Encounter tables (and
--- not put back on its all-day list since)?
+-- Is this table filled in with Crystal's lists?
 function M.isCrystalFilled(project, id)
   for _, mark in pairs((((project or {}).gen3DayNight or {}).crystalFilled) or {}) do
     if mark.id == id and not mark.cleared then return true end
@@ -891,7 +954,7 @@ function M.isCrystalFilled(project, id)
   return false
 end
 
---- The id the Encounters list shows for one of Crystal's FireRed tables.
+-- The id the Encounters list shows for one of Crystal's FireRed tables
 function M.shownTableId(S, targetId)
   local labels = require("Gen3Labels")
   local proj, data = (S.project or {}).encounters, (S.data or {}).encounters
@@ -909,9 +972,7 @@ local function sameArea(a, b)
   return true
 end
 
---- Has the project changed this table's all-day land list from the game's
--- own (edited it, or taken it away)? Such a table is yours: Encounter
--- tables never puts Crystal's lists over it.
+-- Has the project changed this table's all-day land list?
 function M.userEditedLand(S, id)
   local proj = ((S.project or {}).encounters or {})[id]
   if type(proj) ~= "table" then return false end
@@ -923,14 +984,7 @@ function M.userEditedLand(S, id)
   return not sameArea(copyArea(pl), copyArea(bl))
 end
 
---- Give Crystal's morning / day / night lists to FireRed's own tables that
--- don't have lists of their own yet -- as that table's own lists, the same
--- as if you'd made them yourself; no separate step to make them "yours".
--- They go on the id the Encounters list shows. Needs S (each table's rate
--- comes from the game's data). A table whose all-day list you've edited is
--- left alone (marked cleared, so it stays on your list; "Give morning, day
--- and night their own lists" still works by hand). Returns how many tables
--- were filled in.
+-- Give Crystal's morning / day / night lists to FireRed's tables
 function M.populateCrystal(S)
   local n = 0
   for _, e in ipairs(M.crystalTargets(S.project)) do
@@ -952,10 +1006,7 @@ function M.populateCrystal(S)
         end
       end
     elseif not mark.cleared and M.userEditedLand(S, mark.id) then
-      -- Repair for projects filled in before this check existed: the table
-      -- had a list of its own, and Crystal's lists went over it. Where the
-      -- time lists are still exactly Crystal's, take them back out so the
-      -- table shows (and the game uses) your list again.
+      -- Repair for older projects
       local _, lists = M.crystalFor(S, mark.id)
       local untouched = lists ~= nil
       for _, period in ipairs(Core.PERIODS) do
@@ -973,9 +1024,7 @@ function M.populateCrystal(S)
   return n
 end
 
---- Take Crystal's lists back out of the tables M.populateCrystal filled in,
--- where they're still Crystal's. A filled-in table you've since edited is
--- yours from then on and stays. Needs S. Returns how many were cleared.
+-- Take Crystal's lists back out
 function M.unpopulateCrystal(S)
   local project = S.project
   local d = project.gen3DayNight
@@ -997,21 +1046,20 @@ function M.unpopulateCrystal(S)
   return n
 end
 
---- Keep the stored tables matching the Encounter tables switch: Crystal's
--- lists filled in while it's on, taken back out while it's off. Safe to
--- call often -- does nothing once it's already in sync. Returns true when
--- it changed something (worth a save).
+-- Keep the stored tables matching the Encounter tables switch
 function M.syncCrystalPopulation(S)
   if not S or not S.project then return false end
-  if M.encountersEnabled(S.project) then return M.populateCrystal(S) > 0 end
+  local moved = M.repairLeafGreenLooks(S.project) -- night looks under FireRed's tileset names
+  if M.retireLooks(S.project) > 0 then moved = true end -- old default looks redrawn or taken back out
+  if M.encountersEnabled(S.project) then return M.populateCrystal(S) > 0 or moved end
   local had = ((S.project.gen3DayNight or {}).crystalFilled) ~= nil
   M.unpopulateCrystal(S)
-  return had
+  return had or moved
 end
 
 -- In the game ------------------------------------------------------------------
 
---- What the game needs, or nil when day and night is off.
+-- What the game needs, or nil when day and night is off
 function M.compile(project)
   if not M.enabled(project) then return nil end
   local s = M.settings(project)
@@ -1024,10 +1072,11 @@ function M.compile(project)
     encounters = M.encountersEnabled(project) and M.compileEncounters(project) or {},
     crystal = M.encountersEnabled(project) and M.compileCrystal(project) or nil,
     allDay = M.encountersEnabled(project) and (((project.gen3DayNight or {}).allDay)) or nil,
+    season = require("Gen3Season").compile(project), -- seasons (Gen3Season), nil when off
   }
 end
 
---- Night paint for the game: { {pair, block, px, cols}, ... }.
+-- Night paint for the game
 function M.compilePaint(project)
   local out = {}
   for _, e in ipairs(M.paintedBlocks(project)) do
@@ -1038,6 +1087,7 @@ function M.compilePaint(project)
 end
 
 function M.validate(project)
+  require("Gen3Season").validate(project)
   local d = (project or {}).gen3DayNight
   if d == nil then return end
   assert(type(d) == "table", "Day and night settings must be a table")
@@ -1081,12 +1131,10 @@ end
 
 local shader, shaderFailed
 
---- The editor's preview time: S.g3DayNightHour (0-24, fractions are
--- minutes), or nil for "as the game draws it". The GFX tab, the map editor's
--- time bar and GFX > Blocks all share it.
+-- The editor's preview time
 function M.previewHour(S) return S and tonumber(S.g3DayNightHour) end
 
---- A typical hour for each part of the day (after its fade).
+-- A typical hour for each part of the day
 function M.hourFor(S, period)
   local s = M.settings(S.project)
   if period == "morning" then return math.min(s.day - 0.5, s.morning + 2) end
@@ -1095,7 +1143,7 @@ function M.hourFor(S, period)
   return nil
 end
 
---- The tint the editor previews, or nil when colours stay as they are.
+-- The tint the editor previews, or nil when colours stay as they are
 function M.previewTint(S)
   local h = M.previewHour(S)
   if not h then return nil end
@@ -1104,8 +1152,7 @@ function M.previewTint(S)
   return r, g, b
 end
 
---- Draw what follows as it looks at the previewed time (lit colours stay).
--- Returns true when a preview is on; call M.endPreview afterwards.
+-- Draw what follows as it looks at the previewed time
 function M.beginPreview(S)
   local r, g, b = M.previewTint(S)
   if not r or shaderFailed then return false end
@@ -1128,8 +1175,7 @@ function M.beginPreview(S)
   return true
 end
 
---- The map editor's preview: outdoor map types, as in the game -- and maps
--- with no type yet (so the preview works while the type is still unset).
+-- The map editor's preview
 function M.beginMapPreview(S, mapId)
   if not M.previewHour(S) then return false end
   local kind = M.mapKind(S, mapId)
@@ -1137,7 +1183,7 @@ function M.beginMapPreview(S, mapId)
   return M.beginPreview(S)
 end
 
---- A map's type (1 Town ... 8 Indoor), or nil when none is set.
+-- A map's type
 function M.mapKind(S, mapId)
   local p = S.project or {}
   local rec = (p.maps or {})[mapId] or ((p.gen3 or {}).maps or {})[mapId]
@@ -1156,8 +1202,7 @@ function M.mapKind(S, mapId)
   return kind
 end
 
---- Does a map change with the time in game? Its map type (Town, City, Route,
--- Ocean route) decides.
+-- Does a map change with the time in game?
 function M.isOutdoorMap(S, mapId)
   local kind = M.mapKind(S, mapId)
   return kind ~= nil and Core.OUTDOOR[kind] == true

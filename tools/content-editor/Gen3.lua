@@ -306,6 +306,9 @@ function Gen3.emit(project, encode)
   if dayNightData then
     out[#out+1]=require("Gen3DayNightRuntime")(dayNightData,encode)
   end
+  -- Dynamic weather (GAME PATCHES > Real Time Clock > Dynamic weather):
+  -- outdoor maps change weather by the clock.
+  require("Gen3Weather").emit(project, encode, out)
   out[#out + 1] = "end\n"
   return table.concat(out, "\n")
 end

@@ -58,7 +58,7 @@ return {
     {
       id = "clock", category = "gen3", gen3 = true,
       title = "Real Time Clock (day and night)",
-      summary = "Outdoor maps follow the player's clock: morning, day and night, like Pokemon Crystal. FireRed and LeafGreen only.",
+      summary = "Outdoor maps follow the player's clock: morning, day and night, like Pokemon Crystal. Every Gen 3 game; the ready-made night lights are FireRed and LeafGreen only.",
       steps = {
         { "GAME PATCHES: turn Real Time Clock On. Encounter tables come on with it.", go = { tab = "patches" } },
         { "Press Settings (or go to GFX > Day & night) to set when morning, day and night start, the fade, and the colours.", go = { tab = "gfx", set = { g3GfxMode = "daynight" } } },
@@ -92,17 +92,17 @@ return {
         { "GFX > Blocks: pick a tileset and a block (a window, say).", go = { tab = "gfx", set = { g3GfxMode = "blocks" } } },
         { "Press Night look, select the pixels that should light up, choose a colour and press Use this colour." },
         { "Find similar blocks finds the same kind of window across the other outdoor tilesets -- apply the ones that look right." },
-        { "FireRed's own outdoor blocks already have night looks. GFX > Day & night > Add default night looks puts back any that are missing.", go = { tab = "gfx", set = { g3GfxMode = "daynight" } } },
+        { "FireRed's, LeafGreen's and Emerald's own outdoor blocks already have night looks. GFX > Day & night > Add default night looks puts back any that are missing.", go = { tab = "gfx", set = { g3GfxMode = "daynight" } } },
       },
     },
     {
       id = "time_encounters", category = "gen3", gen3 = true,
       title = "Wild Pokemon by time of day",
-      summary = "Different wild Pokemon in the morning, by day and at night. FireRed and LeafGreen only.",
+      summary = "Different wild Pokemon in the morning, by day and at night. Every Gen 3 game; Pokemon Crystal's ready-made lists are FireRed and LeafGreen only.",
       steps = {
         { "GAME PATCHES: Real Time Clock On, and Encounter tables On. FireRed's own routes and caves get Pokemon Crystal's morning / day / night lists straight away.", go = { tab = "patches" } },
         { "ENCOUNTERS: pick a map, then Grass and Morning, Day or Night. Change any slot like a normal list.", go = { tab = "encounters", set = { g3EncounterKind = "land", g3EncounterSection = "wild", g3EncounterTime = "night" } } },
-        { "On a map you've added, pick Morning, Day or Night and press Give morning, day and night their own lists." },
+        { "On a map you've added (or any map on Ruby, Sapphire and Emerald), pick Morning, Day or Night and press Give morning, day and night their own lists." },
         { "All day > Keep the all-day list at every time stops one table changing with the time; Back to one all-day list removes its morning / day / night lists.", go = { tab = "encounters", set = { g3EncounterTime = "all" } } },
       },
     },

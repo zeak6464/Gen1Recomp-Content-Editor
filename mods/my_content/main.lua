@@ -30,6 +30,19 @@ do
   field.inner=expanded;field.desc=expanded.desc
 end
 
+do local authoredMaps={}; local authoredVersion="sapphire"
+  do
+    local MapIds = require("src.core.game3.map_ids")
+    local original = MapIds.isGame3Map
+    MapIds.isGame3Map = function(id, gameId)
+      if original(id, gameId) then return true end
+      local version = gameId or require("src.core.GameVersion").get()
+      return version == authoredVersion and authoredMaps[id] == true
+        and mod.content.maps:get(id) ~= nil
+    end
+  end
+
+end
 local connections=(function()
 -- A direction accepts a legacy connection or an ordered list of connections.
 local M={directions={"north","south","east","west"}}
@@ -252,11 +265,7 @@ connectionRuntime.install(mod,connections,{})
     end
     return value
   end
-  local clockCfg={
-  day = 10,
-  morning = 4,
-  night = 18,
-}
+  local clockCfg={ day = 10, morning = 4, night = 18 }
   local clockRead=function(t, cfg, DAYS, MONTHS)
   local hour, minute = t.hour, t.min
   if cfg.testHour then hour, minute = cfg.testHour, 0 end
@@ -293,12 +302,33 @@ end
   "November",
   "December",
 }
+  clockCfg.now=function()
+  local t=os.date("*t")
+  local okR,Rtc=pcall(require,"src.core.game3.rtc")
+  local okG,Game=pcall(require,"src.core.game3.runtime")
+  local session=okG and type(Game)=="table" and Game.getSession and Game.getSession() or nil
+  if not (okR and type(Rtc)=="table" and type(session)=="table") then return t,false end
+  local ok,lt=pcall(function()
+    if not Rtc.enabled(session) then return nil end
+    return Rtc.calcTimeDifferenceRtc(Rtc.getInfo(session),session.localTimeOffset or Rtc.newTime(0,0,0,0))
+  end)
+  if not ok or type(lt)~="table" then return t,false end
+  local pc=t.hour*3600+t.min*60+t.sec
+  local game=(lt.hours%24)*3600+(lt.minutes%60)*60+(lt.seconds%60)
+  local d=(pc-game)%86400
+  if d>43200 then d=d-86400 end
+  if d==0 then return t,true end
+  return os.date("*t",os.time(t)-d),true
+end
   -- Real time clock: special 57600 "Read the clock" (Gen3Clock.lua).
   mod.events:on("game.ready",function()
     local okN,Natives=pcall(require,"src.core.game3.scripting.natives")
     if not okN or type(Natives)~="table" or type(Natives.ALLOW)~="table" then return end
+    -- The game's own list is filled in first: filling it in later would
+    -- drop this action (Ruby, Sapphire, Emerald).
+    if type(Natives.ensureBound)=="function" then pcall(Natives.ensureBound) end
     Natives.ALLOW["special:57600"]=function(ctx,adapters)
-      local c=clockRead(os.date("*t"),clockCfg,clockDays,clockMonths)
+      local c=clockRead(clockCfg.now(),clockCfg,clockDays,clockMonths)
       for i,s in ipairs(c.strings) do
         if ctx and ctx.stringVars then ctx.stringVars[i]=s end
         if adapters and adapters.setStringVar then pcall(adapters.setStringVar,i,s) end

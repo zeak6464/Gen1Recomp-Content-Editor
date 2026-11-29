@@ -70,7 +70,8 @@ function M.draw(S,x,y,w,h,App)
   -- Encounter tables are on (GAME PATCHES); otherwise the all-day list is
   -- the only one, and the only one you can set.
   if period~="all" and not timeOn then
-    hint("Enable Real Time Clock mechanics to set Morning, Day and Night encounter tables",PAL.yellow)
+    hint(clockOn and "Turn on GAME PATCHES > Real Time Clock > Encounter tables to set Morning, Day and Night encounter tables"
+      or "Turn on GAME PATCHES > Real Time Clock to set Morning, Day and Night encounter tables",PAL.yellow)
     return
   end
   if timeOn and pinned and (period~="all" or changes) then

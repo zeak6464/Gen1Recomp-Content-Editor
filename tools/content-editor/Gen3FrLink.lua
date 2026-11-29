@@ -79,10 +79,17 @@ function M.setWild(S, on)
   return true
 end
 
---- GAME PATCHES > FireRed Maps (Emerald).
+--- The games FireRed Maps works in: Emerald, Ruby and Sapphire (the same
+-- engine side; their own tilesets keep their names).
+function M.host(project)
+  local g = (project or {}).game or (project or {}).version
+  return g == "emerald" or g == "ruby" or g == "sapphire"
+end
+
+--- GAME PATCHES > FireRed Maps (Emerald, Ruby, Sapphire).
 function M.enabled(project)
   project = project or {}
-  return project.gen3FrLink == true and (project.game or project.version) == "emerald"
+  return project.gen3FrLink == true and M.host(project)
 end
 function M.setEnabled(project, on)
   if (project.gen3FrLink == true) == (on == true) then return false end
@@ -157,7 +164,7 @@ end
 function M.read(path)
   local l = M.editor()
   if not l then return nil end
-  return l.read(M.redirect(path) or path)
+  return l.read(M.redirect(path, l.game) or path)
 end
 
 local function decode(bytes)
@@ -806,7 +813,7 @@ end
 
 function M.emit(project, encode, out)
   if not M.used(project) then return end
-  assert((project.game or project.version) == "emerald", "FireRed maps and tilesets can only be used in Emerald projects")
+  assert(M.host(project), "FireRed maps and tilesets can only be used in Ruby, Sapphire and Emerald projects")
   local furniture, furnitureSteps = M.furniture()
   local signs = project.gen3FrSigns
   if furniture then
