@@ -32,6 +32,8 @@ local function tidy(project)
     if not next(d.allDay) then d.allDay = nil end
   end
   if d and d.crystalFilled and not next(d.crystalFilled) then d.crystalFilled = nil end
+  if d and d.seasonFilled and not next(d.seasonFilled) then d.seasonFilled = nil end
+  if d and d.timeFilled and not next(d.timeFilled) then d.timeFilled = nil end
   if d and d.encounters then
     for id, periods in pairs(d.encounters) do
       for period, kinds in pairs(periods) do if not next(kinds) then periods[period] = nil end end
@@ -93,8 +95,53 @@ local function looksFor(file, project)
   return leafGreenLooks[file]
 end
 
--- The default night looks
-function M.defaultLooks(project)
+-- Another game's maps in the mod (GAME PATCHES > FireRed Maps / Emerald Maps): which, and the names its things go by
+M.IMPORTS = {
+  kanto = { link = "Gen3FrLink", flag = "gen3FrLink", region = "gen3FrRegion", wild = "gen3FrWild",
+    pair = "frlg__", map = "EM_KANTO_", looks = "Gen3DayNightDefaults" },
+  hoenn = { link = "Gen3EmLink", flag = "gen3EmLink", region = "gen3EmRegion", wild = "gen3EmWild",
+    pair = "em__", map = "FR_HOENN_", looks = "Gen3DayNightHoennDefaults" },
+}
+
+-- The other region the project can bring in: Kanto on Ruby, Sapphire and Emerald, Hoenn on FireRed and LeafGreen
+function M.importInfo(project)
+  local info = M.IMPORTS[M.isKanto(project) and "hoenn" or "kanto"]
+  local ok, link = pcall(require, info.link)
+  if ok and type(link) == "table" then
+    info.pair, info.map = link.PAIR or info.pair, link.REGION or info.map
+  end
+  return info
+end
+
+-- Are the other game's tilesets in use?
+function M.importOn(project)
+  return (project or {})[M.importInfo(project).flag] == true
+end
+
+-- Is the other region imported with its wild Pokemon?
+function M.importWild(project)
+  local info = M.importInfo(project)
+  return (project or {})[info.region] == true and (project or {})[info.wild] ~= false
+end
+
+-- The other region's default night looks, under the import's tileset names
+local importLooks = {}
+function M.importedLooks(project)
+  if not M.importOn(project) then return {} end
+  local info = M.importInfo(project)
+  local key = info.looks .. "|" .. info.pair
+  if not importLooks[key] then
+    local out = {}
+    local ok, looks = pcall(require, info.looks)
+    if ok and type(looks) == "table" then
+      for pair, set in pairs(looks) do out[info.pair .. pair] = set end
+    end
+    importLooks[key] = out
+  end
+  return importLooks[key]
+end
+
+local function homeLooks(project)
   local game = gameOf(project)
   if game == "emerald" then
     -- Emerald
@@ -106,6 +153,49 @@ function M.defaultLooks(project)
     return ok and type(looks) == "table" and looks or {}
   end
   return looksFor("Gen3DayNightDefaults", project)
+end
+
+-- The default night looks: the game's own, and an imported region's
+local joinedLooks = setmetatable({}, { __mode = "k" })
+function M.defaultLooks(project)
+  local home, far = homeLooks(project), M.importedLooks(project)
+  if not next(far) then return home end
+  local cache = joinedLooks[home]
+  if not (cache and cache.far == far) then
+    cache = { far = far, all = {} }
+    for pair, set in pairs(home) do cache.all[pair] = set end
+    for pair, set in pairs(far) do cache.all[pair] = set end
+    joinedLooks[home] = cache
+  end
+  return cache.all
+end
+
+-- Give an imported region's tilesets their night looks, once; tilesets that have looks already are left alone
+function M.addImportedLooks(project)
+  local d = (project or {}).gen3DayNight
+  if not (d and d.enabled) then return 0 end
+  local far = M.importedLooks(project)
+  if not next(far) then
+    if d.importLooks then d.importLooks = nil end
+    return 0
+  end
+  if d.importLooks then return 0 end
+  d.importLooks = true
+  local n = 0
+  for pair, set in pairs(far) do
+    if not (d.paint and d.paint[pair]) then
+      d.paint = d.paint or {}
+      d.paint[pair] = {}
+      for mid, rec in pairs(set) do
+        local cols = {}
+        for i, c in ipairs(rec.cols) do cols[i] = c end
+        d.paint[pair][tostring(mid)] = { px = rec.px, cols = cols }
+        n = n + 1
+      end
+    end
+  end
+  if n > 0 then M.paintRevision = (M.paintRevision or 0) + 1 end
+  return n
 end
 
 -- Default looks that were removed or redrawn
@@ -168,6 +258,69 @@ function M.retireLooks(project)
   return n
 end
 
+local function sameLook(a, b)
+  return type(a) == "table" and type(b) == "table" and a.px == b.px
+    and table.concat(a.cols or {}, ",") == table.concat(b.cols or {}, ",")
+end
+
+local function copyLook(rec)
+  local cols = {}
+  for i, c in ipairs(rec.cols) do cols[i] = c end
+  return { px = rec.px, cols = cols }
+end
+
+-- A project moved between Ruby / Sapphire and Emerald keeps its tileset names, but the tilesets differ:
+-- the other game's untouched default looks give way to this game's. Looks you drew yourself stay.
+function M.repairSwitchedLooks(project)
+  local d = (project or {}).gen3DayNight
+  if not d then return 0 end
+  local game = gameOf(project)
+  if d.looksGame == game then return 0 end
+  d.looksGame = game
+  local other = game == "emerald" and "Gen3DayNightRubyDefaults"
+    or (game == "ruby" or game == "sapphire") and "Gen3DayNightHoennDefaults" or nil
+  if not (other and d.paint) then return 0 end
+  local ok, old = pcall(require, other)
+  if not ok or type(old) ~= "table" then return 0 end
+  local now = homeLooks(project)
+  local n = 0
+  for pair, set in pairs(old) do
+    local mine = d.paint[pair]
+    if mine then
+      local foreign = {}
+      for mid, rec in pairs(set) do
+        local have = mine[tostring(mid)]
+        if have and sameLook(have, rec) and not sameLook(have, (now[pair] or {})[mid]) then
+          foreign[#foreign + 1] = mid
+        end
+      end
+      if #foreign > 0 then
+        for _, mid in ipairs(foreign) do
+          local rec = (now[pair] or {})[mid]
+          mine[tostring(mid)] = rec and copyLook(rec) or nil
+          n = n + 1
+        end
+        -- and the looks this game has for the tileset that the other didn't
+        for mid, rec in pairs(now[pair] or {}) do
+          if mine[tostring(mid)] == nil then mine[tostring(mid)] = copyLook(rec); n = n + 1 end
+        end
+      end
+    end
+  end
+  if n > 0 then
+    -- tilesets only this game has looks for
+    for pair, set in pairs(now) do
+      if d.paint[pair] == nil then
+        d.paint[pair] = {}
+        for mid, rec in pairs(set) do d.paint[pair][tostring(mid)] = copyLook(rec); n = n + 1 end
+      end
+    end
+    M.paintRevision = (M.paintRevision or 0) + 1
+    tidy(project)
+  end
+  return n
+end
+
 -- Move a LeafGreen project's looks stored under FireRed tileset names
 function M.repairLeafGreenLooks(project)
   local d = (project or {}).gen3DayNight
@@ -212,6 +365,38 @@ function M.addDefaultLooks(project)
   return n
 end
 
+-- A short mark of the default looks as they are now: it changes when any are added or redrawn
+local function defaultsMark(defaults)
+  local blocks, lit = 0, 0
+  for _, set in pairs(defaults) do
+    for _, rec in pairs(set) do
+      blocks = blocks + 1
+      lit = lit + #(tostring(rec.px):gsub("%.", "")) + #rec.cols
+    end
+  end
+  return blocks .. ":" .. lit
+end
+
+-- Keep a project's night looks in step with the editor's defaults. Run when the project's panels open and
+-- every time the mod is built, so an older project never plays with an older set of looks:
+-- old default looks nobody redrew follow their new drawing, and blocks the defaults have gained since
+-- the project last saw them are added. Looks you drew or cleared yourself are left alone until the
+-- defaults next change.
+function M.refreshLooks(project)
+  local d = (project or {}).gen3DayNight
+  if not (d and d.enabled) then return 0 end
+  local n = M.retireLooks(project)
+  local defaults = M.defaultLooks(project)
+  if not next(defaults) then return n end
+  local mark = defaultsMark(defaults)
+  d = project.gen3DayNight
+  if d.looksMark ~= mark then
+    d.looksMark = mark
+    if d.paint and next(d.paint) then n = n + M.addDefaultLooks(project) end
+  end
+  return n
+end
+
 -- How many default night looks the project doesn't have
 function M.missingDefaultLooks(project)
   local n = 0
@@ -227,7 +412,9 @@ function M.settings(project)
   for k, v in pairs(Core.DEFAULTS) do out[k] = v end
   for k, v in pairs((project or {}).gen3DayNight or {}) do
     if k ~= "lit" and k ~= "enabled" and k ~= "paint" and k ~= "encounters" and k ~= "crystal"
-        and k ~= "encountersOff" and k ~= "allDay" and k ~= "crystalFilled" then out[k] = v end
+        and k ~= "encountersOff" and k ~= "allDay" and k ~= "crystalFilled"
+        and k ~= "seasonEncountersOff" and k ~= "seasonFilled" and k ~= "timeFilled"
+        and k ~= "routeTimesOff" and k ~= "importLooks" and k ~= "looksGame" and k ~= "looksMark" then out[k] = v end
   end
   return out
 end
@@ -740,15 +927,52 @@ local function copyArea(area)
 end
 M.copyArea = copyArea
 
--- An encounter table's own list for one part of the day, or nil
+-- Seasons a table can have a list of its own for (Gen3Season)
+local function isSeason(key)
+  return require("Gen3SeasonCore").IS[key] == true
+end
+M.isSeasonKey = isSeason
+
+local IS_PERIOD = { morning = true, day = true, night = true }
+
+-- A list's key into its season and part of the day: "winter_night", "winter" (all day) or "night" (all year)
+function M.splitKey(key)
+  if type(key) ~= "string" then return nil, nil end
+  if IS_PERIOD[key] then return nil, key end
+  if isSeason(key) then return key, nil end
+  local season, period = key:match("^(%a+)_(%a+)$")
+  if season and isSeason(season) and IS_PERIOD[period] then return season, period end
+  return nil, nil
+end
+
+function M.listKey(season, period)
+  if period == "all" then period = nil end
+  if season == "year" then season = nil end
+  if season and period then return season .. "_" .. period end
+  return season or period
+end
+
+local function validKey(key)
+  local season, period = M.splitKey(key)
+  return season ~= nil or period ~= nil
+end
+
+-- "Winter night", "Winter", "Night"
+function M.keyLabel(key)
+  local season, period = M.splitKey(key)
+  local text = season and period and (season .. " " .. period) or season or period or tostring(key)
+  return text:sub(1, 1):upper() .. text:sub(2)
+end
+
+-- An encounter table's own list under one key (see splitKey), or nil
 function M.timeArea(project, id, period, kind)
   local t = ((((project or {}).gen3DayNight or {}).encounters or {})[id] or {})[period]
   return t and t[kind] or nil
 end
 
--- Give a table its own list for a part of the day
+-- Give a table its own list under one key
 function M.setTimeArea(project, id, period, kind, area)
-  if not M.ENCOUNTER_KINDS[kind] or not (period == "morning" or period == "day" or period == "night") then return false end
+  if not M.ENCOUNTER_KINDS[kind] or not validKey(period) then return false end
   if area == nil and M.timeArea(project, id, period, kind) == nil then return false end
   local d = own(project)
   d.encounters = d.encounters or {}
@@ -791,7 +1015,73 @@ function M.clearTimeLists(project, id, kind)
   return changed
 end
 
--- Tables with lists of their own for some part of the day, sorted
+-- Seasons: each can have an all-day list, or morning, day and night lists, of its own
+local function seasonList(season)
+  if season then return { season } end
+  return require("Gen3SeasonCore").SEASONS
+end
+
+-- Does this season have morning, day and night lists for the kind?
+function M.hasSeasonTimeLists(project, id, season, kind)
+  for _, period in ipairs(Core.PERIODS) do
+    if M.timeArea(project, id, season .. "_" .. period, kind) then return true end
+  end
+  return false
+end
+
+-- Does this season (or, without one, any season) have lists of its own for the kind?
+function M.hasSeasonLists(project, id, kind, season)
+  for _, name in ipairs(seasonList(season)) do
+    if M.timeArea(project, id, name, kind) or M.hasSeasonTimeLists(project, id, name, kind) then return true end
+  end
+  return false
+end
+
+-- Give a season its own lists, as a copy of the table's usual ones
+function M.startSeasonLists(project, id, season, kind, area)
+  if not isSeason(season) or M.hasSeasonLists(project, id, kind, season) then return false end
+  if not M.setTimeArea(project, id, season, kind, area) then return false end
+  if M.hasTimeLists(project, id, kind) then
+    for _, period in ipairs(Core.PERIODS) do
+      M.setTimeArea(project, id, season .. "_" .. period, kind, M.timeArea(project, id, period, kind) or area)
+    end
+  end
+  return true
+end
+
+-- Give a season's morning, day and night each their own list
+function M.startSeasonTimeLists(project, id, season, kind, area)
+  if not isSeason(season) then return 0 end
+  local base = M.timeArea(project, id, season, kind) or area
+  if not M.timeArea(project, id, season, kind) then M.setTimeArea(project, id, season, kind, base) end
+  local n = 0
+  for _, period in ipairs(Core.PERIODS) do
+    local key = season .. "_" .. period
+    if not M.timeArea(project, id, key, kind) and M.setTimeArea(project, id, key, kind, base) then n = n + 1 end
+  end
+  return n
+end
+
+-- A season back to its one all-day list
+function M.clearSeasonTimeLists(project, id, season, kind)
+  local changed = false
+  for _, period in ipairs(Core.PERIODS) do
+    changed = M.setTimeArea(project, id, season .. "_" .. period, kind, nil) or changed
+  end
+  return changed
+end
+
+-- Take a season's lists (or, without one, every season's) away
+function M.clearSeasonLists(project, id, kind, season)
+  local changed = false
+  for _, name in ipairs(seasonList(season)) do
+    changed = M.clearSeasonTimeLists(project, id, name, kind) or changed
+    changed = M.setTimeArea(project, id, name, kind, nil) or changed
+  end
+  return changed
+end
+
+-- Tables with lists of their own for some part of the day or season, sorted
 function M.timeTables(project)
   local out = {}
   for id, periods in pairs((((project or {}).gen3DayNight or {}).encounters) or {}) do
@@ -799,22 +1089,33 @@ function M.timeTables(project)
       for kind in pairs(kinds) do out[#out + 1] = { id = id, period = period, kind = kind } end
     end
   end
-  local order = { morning = 1, day = 2, night = 3 }
+  local seasons, times = { spring = 1, summer = 2, autumn = 3, winter = 4 }, { morning = 1, day = 2, night = 3 }
+  local function rank(key)
+    local season, period = M.splitKey(key)
+    return (seasons[season] or 0) * 4 + (times[period] or 0)
+  end
   table.sort(out, function(a, b)
     if a.id ~= b.id then return a.id < b.id end
-    if a.period ~= b.period then return order[a.period] < order[b.period] end
+    if a.period ~= b.period then return rank(a.period) < rank(b.period) end
     return a.kind < b.kind
   end)
   return out
 end
 
--- For the game
+-- For the game: time lists while Encounter tables is on, season lists while seasons are, a season's time lists with both
 function M.compileEncounters(project)
   local out = {}
+  local times = M.encountersEnabled(project)
+  local seasons = M.seasonEncountersEnabled(project)
   for _, e in ipairs(M.timeTables(project)) do
-    out[e.id] = out[e.id] or {}
-    out[e.id][e.period] = out[e.id][e.period] or {}
-    out[e.id][e.period][e.kind] = copyArea(M.timeArea(project, e.id, e.period, e.kind))
+    local season, period = M.splitKey(e.period)
+    local wanted = times
+    if season then wanted = seasons and (period == nil or times) end
+    if wanted then
+      out[e.id] = out[e.id] or {}
+      out[e.id][e.period] = out[e.id][e.period] or {}
+      out[e.id][e.period][e.kind] = copyArea(M.timeArea(project, e.id, e.period, e.kind))
+    end
   end
   return out
 end
@@ -901,9 +1202,17 @@ end
 function M.crystalTargets(project)
   local C = require("Gen3CrystalEncounters")
   local out = {}
-  if not M.isKanto(project) then return out end
+  -- Kanto imported into Ruby, Sapphire or Emerald: the same tables under the import's names
+  local prefix
+  if not M.isKanto(project) then
+    if not M.importWild(project) then return out end
+    prefix = M.importInfo(project).map
+  end
   for name, ids in pairs(C.kanto) do
-    for _, id in ipairs(ids) do out[#out + 1] = { crystal = name, id = id } end
+    for _, id in ipairs(ids) do
+      if prefix then id = prefix .. (id:gsub("^FR_", "")) end
+      out[#out + 1] = { crystal = name, id = id }
+    end
   end
   table.sort(out, function(a, b) return a.id < b.id end)
   return out
@@ -1050,11 +1359,249 @@ end
 function M.syncCrystalPopulation(S)
   if not S or not S.project then return false end
   local moved = M.repairLeafGreenLooks(S.project) -- night looks under FireRed's tileset names
-  if M.retireLooks(S.project) > 0 then moved = true end -- old default looks redrawn or taken back out
-  if M.encountersEnabled(S.project) then return M.populateCrystal(S) > 0 or moved end
-  local had = ((S.project.gen3DayNight or {}).crystalFilled) ~= nil
-  M.unpopulateCrystal(S)
-  return had or moved
+  if M.repairSwitchedLooks(S.project) > 0 then moved = true end -- looks left from another game of the pair
+  local okFerry, Ferry = pcall(require, "Gen3Ferry") -- sailors placed the first way, with their maps copied
+  if okFerry and type(Ferry) == "table" and Ferry.repair and Ferry.repair(S) then moved = true end
+  if M.addImportedLooks(S.project) > 0 then moved = true end -- an imported region's night looks
+  if M.refreshLooks(S.project) > 0 then moved = true end -- default looks redrawn, taken back out or added since
+  local changed, crystal
+  if M.encountersEnabled(S.project) then
+    crystal = M.populateCrystal(S) > 0
+    changed = crystal or moved
+  else
+    local had = ((S.project.gen3DayNight or {}).crystalFilled) ~= nil
+    M.unpopulateCrystal(S)
+    crystal = had
+    changed = had or moved
+  end
+  -- Crystal's lists came or went: the routes' season lists are made from them
+  if M.syncRouteLists(S, crystal) then changed = true end
+  return changed
+end
+
+-- Ready-made route lists (Gen3SeasonEncounters) ---------------------------------
+
+-- Seasonal encounters (GAME PATCHES > Real Time Clock): on with Seasons unless switched off
+function M.seasonEncountersEnabled(project)
+  return M.enabled(project) and require("Gen3Season").enabled(project)
+    and project.gen3DayNight.seasonEncountersOff ~= true
+end
+
+function M.setSeasonEncounters(project, on)
+  if on and not (M.enabled(project) and require("Gen3Season").enabled(project)) then return false end -- Seasons come first
+  if M.seasonEncountersEnabled(project) == (on == true) then return false end
+  own(project).seasonEncountersOff = (not on) or nil
+  tidy(project)
+  return true
+end
+
+-- Hoenn's morning and night guests (GAME PATCHES > Real Time Clock): on with Encounter tables unless switched off.
+-- The switch is for Ruby, Sapphire and Emerald projects; a Hoenn imported into FireRed / LeafGreen follows Encounter tables.
+function M.routeTimesEnabled(project)
+  return M.encountersEnabled(project) and (M.isKanto(project) or project.gen3DayNight.routeTimesOff ~= true)
+end
+
+function M.setRouteTimes(project, on)
+  if M.isKanto(project) then return false end
+  if on and not M.encountersEnabled(project) then return false end -- Encounter tables come first
+  if M.routeTimesEnabled(project) == (on == true) then return false end
+  own(project).routeTimesOff = (not on) or nil
+  tidy(project)
+  return true
+end
+
+local SEASON_KEYS = {}
+for _, season in ipairs({ "spring", "summer", "autumn", "winter" }) do
+  SEASON_KEYS[#SEASON_KEYS + 1] = season
+  for _, period in ipairs(Core.PERIODS) do SEASON_KEYS[#SEASON_KEYS + 1] = season .. "_" .. period end
+end
+
+-- A number that changes when any of a table's lists under these keys does
+local function listSig(project, id, kind, keys)
+  local h = 7
+  local function add(text)
+    text = tostring(text)
+    for i = 1, #text do h = (h * 31 + text:byte(i)) % 2147483647 end
+  end
+  for _, key in ipairs(keys) do
+    local area = M.timeArea(project, id, key, kind)
+    add(key)
+    if area then
+      add(area.rate)
+      for _, slot in ipairs(area.slots or {}) do add(slot.species); add(slot.minLevel); add(slot.maxLevel) end
+    end
+  end
+  return h
+end
+
+-- A table's usual list for a kind: the project's, else the game's
+local function usualArea(S, id, kind)
+  local rec = ((S.project or {}).encounters or {})[id] or ((S.data or {}).encounters or {})[id]
+  if type(rec) ~= "table" then return nil end
+  local area = rec[kind]
+  if area == nil and kind == "land" then area = rec.grass end
+  return copyArea(area)
+end
+
+-- The routes' encounter tables, under the ids the Encounters list shows
+function M.routeTables(S)
+  local G = require("Gen3SeasonEncounters")
+  local out = {}
+  local proj, data = (S.project or {}).encounters, (S.data or {}).encounters
+  for _, id in pairs(require("Gen3Labels").preferredEncounterIds(proj, data)) do
+    local region, n = G.routeOf(id)
+    if region then out[#out + 1] = { id = id, region = region, n = n } end
+  end
+  table.sort(out, function(a, b) return a.id < b.id end)
+  return out
+end
+
+-- The ready-made season lists for one table and kind: { winter = area, winter_night = area, ... }
+function M.routeSeasonLists(S, id, kind)
+  local lists = { all = usualArea(S, id, kind) }
+  if not lists.all then return nil end
+  if kind == "land" and M.hasTimeLists(S.project, id, "land") then
+    for _, period in ipairs(Core.PERIODS) do lists[period] = M.timeArea(S.project, id, period, "land") end
+  end
+  return require("Gen3SeasonEncounters").seasonLists(id, kind, lists)
+end
+
+local function fillSeasons(S, id, kind, timed)
+  local lists = M.routeSeasonLists(S, id, kind)
+  if not lists then return false end
+  for key, area in pairs(lists) do M.setTimeArea(S.project, id, key, kind, area) end
+  local d = own(S.project)
+  d.seasonFilled = d.seasonFilled or {}
+  d.seasonFilled[id .. "|" .. kind] = { id = id, kind = kind, timed = timed or nil,
+    sig = listSig(S.project, id, kind, SEASON_KEYS) }
+  return true
+end
+
+-- Give the routes their seasonal guests; tables with season lists already are left alone
+function M.populateRouteSeasons(S)
+  local n = 0
+  for _, t in ipairs(M.routeTables(S)) do
+    for _, kind in ipairs({ "land", "water" }) do
+      local mark = (((S.project.gen3DayNight or {}).seasonFilled) or {})[t.id .. "|" .. kind]
+      local timed = kind == "land" and M.hasTimeLists(S.project, t.id, "land")
+      if mark == nil then
+        if M.hasSeasonLists(S.project, t.id, kind) then
+          local d = own(S.project)
+          d.seasonFilled = d.seasonFilled or {}
+          d.seasonFilled[t.id .. "|" .. kind] = { id = t.id, kind = kind, yours = true }
+        elseif fillSeasons(S, t.id, kind, timed) then
+          n = n + 1
+        end
+      elseif mark.sig and (mark.timed == true) ~= timed
+          and listSig(S.project, t.id, kind, SEASON_KEYS) == mark.sig then
+        -- the table gained or lost its morning, day and night lists: the untouched season lists follow
+        M.clearSeasonLists(S.project, t.id, kind)
+        if fillSeasons(S, t.id, kind, timed) then n = n + 1 end
+      end
+    end
+  end
+  tidy(S.project)
+  return n
+end
+
+-- Take the seasonal guests back out; lists that were edited stay
+function M.unpopulateRouteSeasons(S)
+  local d = S.project.gen3DayNight
+  if not (d and d.seasonFilled) then return 0 end
+  local n = 0
+  local marks = d.seasonFilled
+  d.seasonFilled = nil
+  for _, mark in pairs(marks) do
+    if mark.sig and listSig(S.project, mark.id, mark.kind, SEASON_KEYS) == mark.sig
+        and M.clearSeasonLists(S.project, mark.id, mark.kind) then n = n + 1 end
+  end
+  tidy(S.project)
+  return n
+end
+
+-- Give Hoenn's routes their morning and night guests; tables with time lists already are left alone
+function M.populateRouteTimes(S)
+  local G = require("Gen3SeasonEncounters")
+  local n = 0
+  for _, t in ipairs(M.routeTables(S)) do
+    if t.region == "hoenn" and (((S.project.gen3DayNight or {}).timeFilled) or {})[t.id] == nil then
+      local mark
+      if M.hasTimeLists(S.project, t.id, "land") then
+        mark = { id = t.id, yours = true }
+      else
+        local area = usualArea(S, t.id, "land")
+        local lists = area and G.timeLists(t.id, area)
+        if lists then
+          for _, period in ipairs(Core.PERIODS) do M.setTimeArea(S.project, t.id, period, "land", lists[period]) end
+          mark = { id = t.id, sig = listSig(S.project, t.id, "land", Core.PERIODS) }
+          n = n + 1
+        end
+      end
+      if mark then
+        local d = own(S.project)
+        d.timeFilled = d.timeFilled or {}
+        d.timeFilled[t.id] = mark
+      end
+    end
+  end
+  tidy(S.project)
+  return n
+end
+
+-- Take Hoenn's morning and night guests back out; lists that were edited stay
+function M.unpopulateRouteTimes(S)
+  local d = S.project.gen3DayNight
+  if not (d and d.timeFilled) then return 0 end
+  local n = 0
+  local marks = d.timeFilled
+  d.timeFilled = nil
+  for _, mark in pairs(marks) do
+    if mark.sig and listSig(S.project, mark.id, "land", Core.PERIODS) == mark.sig
+        and M.clearTimeLists(S.project, mark.id, "land") then n = n + 1 end
+  end
+  tidy(S.project)
+  return n
+end
+
+-- Is this table's kind filled in with ready-made season lists, or its grass with ready-made time lists?
+function M.isRouteFilled(project, id, kind)
+  local d = (project or {}).gen3DayNight or {}
+  local season = (d.seasonFilled or {})[id .. "|" .. kind]
+  local times = kind == "land" and (d.timeFilled or {})[id] or nil
+  return (season ~= nil and season.sig ~= nil), (times ~= nil and times.sig ~= nil)
+end
+
+-- Keep the routes' ready-made lists matching the switches. Only does anything when a switch, the project
+-- or the list of encounter tables changes (an imported region adds its tables to the same list).
+function M.syncRouteLists(S, again)
+  local p = S.project
+  if not p then return false end
+  -- the editor's own encounter tables (names for species, imported regions' tables): made on first use
+  if not (((S.data or {})._gen3EditorContent or {}).encounters) then
+    pcall(function() require("Gen3ContentAdapter").prepare(S) end)
+    if not (((S.data or {})._gen3EditorContent or {}).encounters) then return false end
+  end
+  local tables = 0
+  for _ in pairs(S.data.encounters or {}) do tables = tables + 1 end
+  local token = table.concat({ tostring(p), tostring(S.data.encounters), tostring(tables),
+    tostring(M.routeTimesEnabled(p)), tostring(M.seasonEncountersEnabled(p)) }, "|")
+  if not again and S._g3RouteLists == token then return false end
+  S._g3RouteLists = token
+  local changed = false
+  -- times first: a season's lists are made from them
+  if M.routeTimesEnabled(p) then
+    if M.populateRouteTimes(S) > 0 then changed = true end
+  elseif (p.gen3DayNight or {}).timeFilled then
+    M.unpopulateRouteTimes(S)
+    changed = true
+  end
+  if M.seasonEncountersEnabled(p) then
+    if M.populateRouteSeasons(S) > 0 then changed = true end
+  elseif (p.gen3DayNight or {}).seasonFilled then
+    M.unpopulateRouteSeasons(S)
+    changed = true
+  end
+  return changed
 end
 
 -- In the game ------------------------------------------------------------------
@@ -1062,6 +1609,9 @@ end
 -- What the game needs, or nil when day and night is off
 function M.compile(project)
   if not M.enabled(project) then return nil end
+  M.repairLeafGreenLooks(project)
+  M.repairSwitchedLooks(project)
+  M.refreshLooks(project) -- the mod is always built with the current default looks
   local s = M.settings(project)
   local lit = {}
   for _, e in ipairs(M.litList(project)) do lit[#lit + 1] = { e.pair, e.pal, e.colour } end
@@ -1069,7 +1619,7 @@ function M.compile(project)
     morning = tonumber(s.morning), day = tonumber(s.day), night = tonumber(s.night),
     blend = tonumber(s.blend), morningTint = tostring(s.morningTint), nightTint = tostring(s.nightTint),
     testHour = tonumber(s.testHour), lit = lit, paint = M.compilePaint(project),
-    encounters = M.encountersEnabled(project) and M.compileEncounters(project) or {},
+    encounters = M.compileEncounters(project),
     crystal = M.encountersEnabled(project) and M.compileCrystal(project) or nil,
     allDay = M.encountersEnabled(project) and (((project.gen3DayNight or {}).allDay)) or nil,
     season = require("Gen3Season").compile(project), -- seasons (Gen3Season), nil when off
@@ -1113,7 +1663,7 @@ function M.validate(project)
   end
   for id, periods in pairs(d.encounters or {}) do
     for period, kinds in pairs(periods) do
-      assert(period == "morning" or period == "day" or period == "night",
+      assert(validKey(period),
         ("Day and night: %s has encounters for an unknown time %s"):format(tostring(id), tostring(period)))
       for kind, area in pairs(kinds) do
         assert(M.ENCOUNTER_KINDS[kind] and type(area) == "table" and type(area.slots) == "table",

@@ -153,6 +153,23 @@ Core.KANTO_SUN = 0.45
 Core.PRINT_FRAMES = {
   down = { 0, false, true }, up = { 0, false, false }, left = { 1, false, false }, right = { 1, true, false },
 }
+-- Bike tyre tracks: the picture's frame by the last step's direction and this one's
+Core.TIRE_TRANSITIONS = {
+  down = { down = 1, up = 2, left = 7, right = 8 },
+  up = { down = 1, up = 2, left = 6, right = 5 },
+  left = { down = 5, up = 8, left = 3, right = 4 },
+  right = { down = 6, up = 7, left = 3, right = 4 },
+}
+Core.TIRE_FRAMES = {
+  { 2, false, false }, { 2, false, false }, { 1, false, false }, { 1, false, false },
+  { 0, false, false }, { 0, true, false }, { 3, true, false }, { 3, false, false },
+}
+-- frame, hflip, vflip of a tyre track
+function Core.tireFrame(last, facing)
+  local row = Core.TIRE_TRANSITIONS[last] or Core.TIRE_TRANSITIONS[facing] or Core.TIRE_TRANSITIONS.down
+  local f = Core.TIRE_FRAMES[row[facing] or 1]
+  return f[1], f[2], f[3]
+end
 Core.PRINT_DARK = { 0.58, 0.66, 0.82 }
 Core.PRINT_LIGHT = { 0.76, 0.82, 0.92 }
 -- A footprint's colour in the snow

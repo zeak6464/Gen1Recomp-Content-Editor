@@ -825,8 +825,8 @@ function M.seasons(S, App, x, y, w)
   if cfg.recolour then
     on, changed = Kit.checkbox(x + 24 * s, y, math.min(w - 24 * s, 536 * s), 28 * s, cfg.footprints,
       DN.isKanto(S.project)
-        and "Footprints in the snow in winter (FireRed / LeafGreen: needs the player's Ruby, Sapphire or Emerald import)"
-        or "Footprints in the snow in winter (the game's sand footprints)")
+        and "Footprints and bike tracks in the snow (FireRed / LeafGreen: needs a Ruby, Sapphire or Emerald import)"
+        or "Footprints and bike tracks in the snow, yours and other people's")
     if changed then put("footprints", on) end
     y = y + 30 * s
   end
@@ -988,17 +988,18 @@ function M.draw(S, x, y, w, h, App)
     fy = M.seasons(S, App, vx, fy, vw) + 8 * s
   end
 
-  -- Wild encounters with lists of their own for a part of the day
+  -- Wild encounters with lists of their own for a part of the day or a season
   local timed, seen = {}, {}
   for _, e in ipairs(DN.timeTables(S.project)) do
     local key = e.id .. "|" .. e.kind
-    if not seen[key] then seen[key] = { id = e.id, kind = e.kind, periods = {} }; timed[#timed + 1] = seen[key] end
+    if not seen[key] then seen[key] = { id = e.id, kind = e.kind, periods = {}, labels = {} }; timed[#timed + 1] = seen[key] end
     table.insert(seen[key].periods, e.period)
+    table.insert(seen[key].labels, DN.keyLabel(e.period))
   end
-  Kit.text("micro", ("WILD ENCOUNTERS BY TIME OF DAY  (%d table%s)"):format(#timed, #timed == 1 and "" or "s"), vx, fy, PAL.caption)
+  Kit.text("micro", ("WILD ENCOUNTERS BY TIME OF DAY AND SEASON  (%d table%s)"):format(#timed, #timed == 1 and "" or "s"), vx, fy, PAL.caption)
   fy = fy + 16 * s
   Kit.text("small", Kit.ellipsize("small",
-    "In Encounters, pick a map, then Morning, Day or Night: morning, day and night get lists of their own and the all-day list is off.",
+    "In Encounters, pick a map, then a season and a time of day. Each season can have an all-day list, or morning, day and night lists, of its own.",
     vw), vx, fy, PAL.muted)
   fy = fy + 24 * s
   if #timed == 0 then
@@ -1008,16 +1009,19 @@ function M.draw(S, x, y, w, h, App)
   local kindNames = { land = "Grass", water = "Surf", rocks = "Rock Smash", fishing = "Fishing" }
   for _, e in ipairs(timed) do
     Kit.text("small", Kit.ellipsize("small", ("%s  -  %s  -  %s"):format(
-      require("Gen3Labels").map(e.id), kindNames[e.kind] or e.kind, table.concat(e.periods, " / ")), vw - 220 * s),
+      require("Gen3Labels").map(e.id), kindNames[e.kind] or e.kind, table.concat(e.labels, " / ")), vw - 220 * s),
       vx, fy + 5 * s, PAL.text)
     if Kit.button(vx + vw - 210 * s, fy, 100 * s, 24 * s, "Open", { kind = "ghost", font = "micro",
         tooltip = "Show these lists in Encounters" }) then
       S.tab, S.g3EncounterSection, S.g3EncounterId = "encounters", "wild", e.id
-      S.g3EncounterKind, S.g3EncounterTime = e.kind, e.periods[1]
+      local season, period = DN.splitKey(e.periods[1])
+      S.g3EncounterKind, S.g3EncounterSeason, S.g3EncounterTime = e.kind, season or "year", period or "all"
     end
     if Kit.button(vx + vw - 100 * s, fy, 100 * s, 24 * s, "Remove", { kind = "ghost", font = "micro",
-        tooltip = "Back to one all-day list for this map" }) then
-      if DN.clearTimeLists(S.project, e.id, e.kind) then App.markDirty() end
+        tooltip = "Back to one all-day list for this map, in every season" }) then
+      local a = DN.clearTimeLists(S.project, e.id, e.kind)
+      local b = DN.clearSeasonLists(S.project, e.id, e.kind)
+      if a or b then App.markDirty() end
     end
     fy = fy + 28 * s
   end

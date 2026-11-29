@@ -473,6 +473,23 @@ return function(data, encode)
       pcall(Weather.apply,header,{seamless=true})
     end
     -- Snow: keep the flakes coming
+    -- The game pins its snowflakes to the ground, so they slide across the screen as the view moves:
+    -- running down pushed every flake off the top (none came back until you stopped), and running up or
+    -- sideways dragged them along. Rain is drawn on the screen and never does this. While it snows the
+    -- view's movement is kept from the flakes, so they fall the same whether you stand, walk or run.
+    local heldEngine
+    local function holdFlakes(E)
+      if heldEngine==E then return end
+      heldEngine=E
+      wrapFn(E,"setCamera","editor.gen3.weather.snowcam",function(proceed,camX,camY,...)
+        local st=E.state
+        if type(st)=="table" and tonumber(st.currWeather)==4 and st.lastCamX~=nil then
+          st.lastCamX,st.lastCamY=math.floor(tonumber(camX) or 0),math.floor(tonumber(camY) or 0)
+          return
+        end
+        return proceed(camX,camY,...)
+      end)
+    end
     local function keepSnowing()
       local E=engine
       if not E and native then
@@ -480,7 +497,9 @@ return function(data, encode)
         E=ok and e or nil
       end
       local st=E and E.state
-      if type(st)~="table" or tonumber(st.currWeather)~=4 or suspended() then return end
+      if type(st)~="table" then return end
+      holdFlakes(E)
+      if tonumber(st.currWeather)~=4 or suspended() then return end
       st.snowflakeTimer=(tonumber(st.snowflakeTimer) or 0)+1
     end
     wrapFn(FieldWeather,"update","editor.gen3.weather.update",function(proceed,dt,...)

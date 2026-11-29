@@ -1,7 +1,44 @@
 -- Day and night: the game side
 
+-- The settings, written in pieces: one long table would make the mod's main function too long for LuaJIT
+local function settings(data, encode)
+  local out = { "  local daynight={}\n" }
+  local keys = {}
+  for k in pairs(data) do keys[#keys + 1] = k end
+  table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+  local function piece(target, value)
+    out[#out + 1] = "  " .. target .. "=(function() return " .. encode(value) .. " end)()\n"
+  end
+  for _, k in ipairs(keys) do
+    local v = data[k]
+    local at = "daynight[" .. encode(k) .. "]"
+    if type(v) ~= "table" then
+      out[#out + 1] = "  " .. at .. "=" .. encode(v) .. "\n"
+    elseif #v > 0 then
+      -- a list (night looks, lit colours): a hundred entries at a time
+      out[#out + 1] = "  " .. at .. "={}\n"
+      for first = 1, #v, 100 do
+        local part = {}
+        for i = first, math.min(first + 99, #v) do part[#part + 1] = v[i] end
+        out[#out + 1] = "  for _,e in ipairs((function() return " .. encode(part) .. " end)()) do "
+          .. at .. "[#" .. at .. "+1]=e end\n"
+      end
+    elseif k == "encounters" or k == "crystal" then
+      -- wild encounter lists: one map at a time
+      out[#out + 1] = "  " .. at .. "={}\n"
+      local ids = {}
+      for id in pairs(v) do ids[#ids + 1] = id end
+      table.sort(ids, function(a, b) return tostring(a) < tostring(b) end)
+      for _, id in ipairs(ids) do piece(at .. "[" .. encode(id) .. "]", v[id]) end
+    else
+      piece(at, v)
+    end
+  end
+  return table.concat(out)
+end
+
 return function(data, encode)
-  return "  local daynight=" .. encode(data) .. "\n"
+  return settings(data, encode)
     .. "  local dnCore=(function()\n"
     .. assert(love.filesystem.read("tools/content-editor/Gen3DayNightCore.lua"), "Gen3DayNightCore.lua missing")
     .. "\n  end)()\n"
@@ -29,6 +66,9 @@ return function(data, encode)
     if not okR or type(Renderer)~="table" or not Renderer.endWorldPass then return end
     local Runtime=require("src.mods.Runtime")
     local T=require("src.core.game3.tileset_native")
+    -- maps edited in the editor are drawn from their own copy of the tiles: tells that code
+    -- (Gen3LayeredRuntime) to keep the game's atlases loaded and draw the copy again when they change
+    T._editorDayNight=true
     if not Renderer["editor.gen3.daynight.world"] then
       Renderer["editor.gen3.daynight.world"]=true
       local original=Renderer.endWorldPass
@@ -39,6 +79,7 @@ return function(data, encode)
     -- Helpers for the tint pass
     local frameNo,tinting=0,false
     local litImage,litCount=nil,-1
+    local litSeen=-1
     local pre,preFrame,mask,maskFrame=nil,-1,nil,-1
     local function sized(c,like)
       local w,h=like:getDimensions()
@@ -77,11 +118,75 @@ return function(data, encode)
         end)
         if ok then preFrame=frameNo end
       end
+      -- Fog and clouds go over the whole picture, roofs and tree tops too. Ruby, Sapphire and Emerald
+      -- draw them under the map's top layer first; left out here, the game draws that pass with the
+      -- rest of the weather, after the picture of the field has been taken.
+      if type(FieldWeather.drawBelow)=="function" then
+        local below="editor.gen3.daynight.below"
+        if not FieldWeather[below] then
+          FieldWeather[below]=true
+          local originalBelow=FieldWeather.drawBelow
+          FieldWeather.drawBelow=function(...) return Runtime.call(below,originalBelow,...) end
+        end
+        mod.hooks:wrap(below,function() return nil end)
+      end
       -- for the dynamic weather code
       FieldWeather["editor.gen3.daynight.snapshot"]=snapshot
       mod.hooks:wrap(key,function(proceed,...)
         snapshot()
         return proceed(...)
+      end)
+    end
+    -- Small trees that Cut takes down are drawn like people, but they are part of the scenery:
+    -- with season colours on they are left out of the people mask, and their colours are added
+    -- to the season's (cutColours; cutSig goes up when it grows)
+    local cutColours,cutSig,cutSeen,cutIds={},0,{},nil
+    local function isCutTree(id)
+      id=tonumber(id)
+      local se=daynight.season
+      if not (id and type(se)=="table" and se.recolour) then return false end
+      if not cutIds then
+        cutIds={}
+        pcall(function()
+          local host=tonumber(require("src.core.game3.field_moves").GFX_IDS.CUT_TREE)
+          if host then
+            cutIds[host]=true
+            -- the other game's, on maps brought in from it (FireRed's is 95, Emerald's 82)
+            cutIds[1000+(host==95 and 82 or 95)]=true
+          end
+        end)
+      end
+      return cutIds[id]==true
+    end
+    local function learnCutTree(OwSprites,id)
+      local spr=type(OwSprites.getDraw)=="function" and OwSprites.getDraw(id) or nil
+      local img=type(spr)=="table" and spr.image
+      if not img or cutSeen[img] then return end
+      cutSeen[img]=true
+      pcall(function()
+        local w,h=img:getDimensions()
+        local c=love.graphics.newCanvas(w,h,{dpiscale=1})
+        love.graphics.push("all")
+        love.graphics.origin()
+        love.graphics.setScissor()
+        love.graphics.setShader()
+        love.graphics.setCanvas(c)
+        love.graphics.clear(0,0,0,0)
+        love.graphics.setColor(1,1,1,1)
+        love.graphics.setBlendMode("replace","premultiplied")
+        love.graphics.draw(img,0,0)
+        love.graphics.pop()
+        local data=c:newImageData()
+        local grew=false
+        data:mapPixel(function(x,y,r,g,b,a)
+          if a>=0.5 then
+            local k=math.floor(r*31+0.5)*1024+math.floor(g*31+0.5)*32+math.floor(b*31+0.5)
+            if not cutColours[k] then cutColours[k]=true;grew=true end
+          end
+          return r,g,b,a
+        end)
+        if c.release then c:release() end
+        if grew then cutSig=cutSig+1 end
       end)
     end
     local okOw,OwSprites=pcall(require,"src.core.game3.ow_sprites")
@@ -96,7 +201,9 @@ return function(data, encode)
       mod.hooks:wrap(key,function(proceed,...)
         local args,n={...},select("#",...)
         local drew=proceed(...)
-        if tinting and drew and not busy then
+        local scenery=drew and isCutTree(args[1])
+        if scenery and not busy then busy=true;learnCutTree(OwSprites,args[1]);busy=false end
+        if tinting and drew and not busy and not scenery then
           local cur=love.graphics.getCanvas()
           if cur then
             busy=true
@@ -122,6 +229,7 @@ return function(data, encode)
       end)
     end
     local lit,litReady={},false
+    local litVersion=0 -- goes up when the lit colours are chosen again
     -- Lit colours
     local function resolveLit()
       if litReady then return end
@@ -151,8 +259,10 @@ return function(data, encode)
           end end end
         end
       end
+      -- only the looks of tilesets in memory: the rest are chosen when theirs is loaded
+      local loaded=type(T._pairs)=="table" and T._pairs or nil
       for _,e in ipairs(daynight.paint or {}) do
-        for _,hex in ipairs(e[4]) do
+        for _,hex in ipairs((not loaded or loaded[e[1]]) and e[4] or {}) do
           if not paintColours[hex] then
             local r,g,b=dnCore.hex(hex)
             r,g,b=math.floor(r*31+0.5),math.floor(g*31+0.5),math.floor(b*31+0.5)
@@ -171,6 +281,29 @@ return function(data, encode)
       end
     end
     local okV,View=pcall(require,"src.core.game3.field_view")
+    -- Tile and palette animations write whole blocks back into the tileset picture (a wall block with
+    -- animated water under it, say). The night pixels on those blocks go back on before the picture is sent.
+    if type(T.flush)=="function" then
+      local flushKey="editor.gen3.daynight.flush"
+      if not T[flushKey] then
+        T[flushKey]=true
+        local originalFlush=T.flush
+        T.flush=function(...) return Runtime.call(flushKey,originalFlush,...) end
+      end
+      mod.hooks:wrap(flushKey,function(proceed,ts,...)
+        if type(ts)=="table" and ts._dnNight and ts._dnSlot then
+          for _,set in ipairs({ts._dirtyUnder or false,ts._dirtyOver or false}) do
+            for slot in pairs(set or {}) do
+              local state=ts._dnNight[ts._dnSlot[slot]]
+              for _,p in ipairs(state or {}) do
+                if p[8] then p[1]:setPixel(p[2],p[3],p[8],p[9],p[10],1) end
+              end
+            end
+          end
+        end
+        return proceed(ts,...)
+      end)
+    end
     -- Write (on) or take back (off) the night pixels in every loaded tileset
     local function nightPixels(on)
       local touched={}
@@ -199,11 +332,13 @@ return function(data, encode)
                     if a>0 then target=ts.overImageData;over=true end
                   end
                   local r,g,b,a=target:getPixel(x,y)
-                  state[#state+1]={target,x,y,r,g,b,a}
+                  state[#state+1]={target,x,y,r,g,b,a,c[1]/31,c[2]/31,c[3]/31}
                   target:setPixel(x,y,c[1]/31,c[2]/31,c[3]/31,1)
                 end
               end
               ts._dnNight[e[2]]=state
+              ts._dnSlot=ts._dnSlot or {}
+              ts._dnSlot[slot]=e[2]
             else
               for _,p in ipairs(state) do
                 p[1]:setPixel(p[2],p[3],p[4],p[5],p[6],p[7])
@@ -276,7 +411,8 @@ return function(data, encode)
       return def.outdoor==true
     end
 
-    -- Wild encounters by time of day
+    local currentSeason -- set under Seasons, below
+    -- Wild encounters by time of day and by season
     local okE,E=pcall(require,"src.core.game3.encounters")
     if okE and type(E)=="table" and (next(daynight.encounters or {}) or next(daynight.crystal or {})) then
       local okP,Pokemon=pcall(require,"src.core.game3.pokemon")
@@ -323,7 +459,19 @@ return function(data, encode)
         for _,kinds in pairs(periods) do if kinds[kind] then return true end end
         return false
       end
-      -- Lists for the time of day
+      -- lists for parts of the day only (season lists stand apart)
+      local function hasTimes(periods,kind)
+        for _,p in ipairs(dnCore.PERIODS) do if (periods[p] or {})[kind] then return true end end
+        return false
+      end
+      -- A season's own lists for a kind: its all-day list, and whether it has morning, day and night lists
+      local function seasonKind(user,s,kind)
+        if not s or not user then return nil,false end
+        local timed=false
+        for _,p in ipairs(dnCore.PERIODS) do if (user[s.."_"..p] or {})[kind] then timed=true end end
+        return (user[s] or {})[kind],timed
+      end
+      -- Lists for the season and the time of day
       local function apply(mapId)
         if mapId==nil or not E.tableFor then return end
         local ok,t=pcall(E.tableFor,mapId)
@@ -341,11 +489,21 @@ return function(data, encode)
           originals[t]=orig
         end
         local period=currentPeriod()
+        local seasonNow=currentSeason and currentSeason() or nil
         for _,kind in ipairs(KINDS) do
           local area
-          if pinned[kind] then
+          local sAll,sTimed=seasonKind(user,seasonNow,kind)
+          if sAll or sTimed then
+            -- a season with lists of its own uses them and no others
+            local key=seasonNow.."_"..period
+            if sTimed and not pinned[kind] and (user[key] or {})[kind] then
+              area=areaFor(daynight.encounters,"u",uid,key,kind)
+            elseif sAll then
+              area=areaFor(daynight.encounters,"u",uid,seasonNow,kind)
+            end
+          elseif pinned[kind] then
             area=nil
-          elseif user and hasKind(user,kind) then
+          elseif user and hasTimes(user,kind) then
             if (user[period] or {})[kind] then area=areaFor(daynight.encounters,"u",uid,period,kind) end
           elseif cry and hasKind(cry,kind) then
             if (cry[period] or {})[kind] then
@@ -443,7 +601,7 @@ return function(data, encode)
     local season=daynight.season
     local seasonNow,seasonCheck=nil,-10
     local seasonImage,seasonFor,seasonGen,seasonAny=nil,nil,-1,false
-    local function currentSeason()
+    function currentSeason()
       if not season then return nil end
       local now=love.timer.getTime()
       if now-seasonCheck>=1 then
@@ -455,18 +613,81 @@ return function(data, encode)
       end
       return seasonNow
     end
+    -- A tileset's pixels: the game's own atlas, or for a map edited in the editor the picture of its own
+    -- copy of the tiles (read back when that copy has been drawn again)
+    local function tilePixels(ts)
+      if type(ts)~="table" then return nil end
+      if ts.imageData then return ts.imageData,ts.overImageData end
+      if not (ts._editorRebuild and ts.image and ts.image.newImageData) then return nil end
+      local stamp=ts._editorDrawn or 0
+      if ts._dnStamp~=stamp or ts._dnImage~=ts.image then
+        local okU,under=pcall(function() return ts.image:newImageData() end)
+        local okO,over=pcall(function() return ts.overImage and ts.overImage:newImageData() or nil end)
+        ts._dnUnder,ts._dnOver=okU and under or nil,okO and over or nil
+        ts._dnStamp,ts._dnImage,ts._dnColours=stamp,ts.image,nil
+      end
+      return ts._dnUnder,ts._dnOver
+    end
+    -- The colours on an edited map's own copy of the tiles (its own tilesets have no palettes to ask)
+    local function tileColours(ts)
+      local under,over=tilePixels(ts)
+      if not under then return {} end
+      if not ts._dnColours then
+        local set={}
+        for _,data in ipairs({under,over or false}) do
+          if data then
+            local w,h=data:getDimensions()
+            for y=0,h-1 do for x=0,w-1 do
+              local r,g,b,a=data:getPixel(x,y)
+              if a>=0.5 then
+                set[math.floor(r*31+0.5)*1024+math.floor(g*31+0.5)*32+math.floor(b*31+0.5)]=true
+              end
+            end end
+          end
+        end
+        ts._dnColours=set
+      end
+      return ts._dnColours
+    end
+    -- The edited maps being drawn: the one the player is on and the ones joined to it
+    local function shownEdited()
+      local out,sig={},""
+      local game=GameRuntime and GameRuntime._game
+      local data=game and game.data and game.data.maps
+      local id=(game and game.currentMap) or (Map and Map.current)
+      local function add(def)
+        local pair=type(def)=="table" and (def.pair or (def.midLayout and def.midLayout.pair))
+        local ts=pair and type(T._pairs)=="table" and T._pairs[pair]
+        if type(ts)=="table" and ts._editorRebuild and not ts.bgr then
+          out[#out+1]=ts
+          sig=sig..tostring(pair)..":"..tostring(ts._editorDrawn or 0)..";"
+        end
+      end
+      add(data and id and data[id])
+      for _,n in ipairs(Map and Map.neighborList or {}) do
+        add(type(n)=="table" and (n.def or (data and data[n.map or n.mapId])))
+      end
+      return out,sig
+    end
     -- The ground that gets dusted with snow: the player's map and the edges of joined maps
     local maskFor,maskImg,maskW,maskH,maskS,maskEdge=nil,nil,0,0,16,0
     local voidFade
     local maskKept={}
     local EDGE=9
-    -- `def` is the map the field was drawn from this frame
-    local function floorMask(def)
+    -- `def` is the map the field was drawn from this frame; `reach` is how many cells of the
+    -- joined maps the screen can show (a wide screen shows more than nine)
+    local function floorMask(def,reach)
+      local EDGE=math.max(EDGE,math.min(40,math.floor(tonumber(reach) or 0)))
       local game=GameRuntime and GameRuntime._game
       local data=game and game.data and game.data.maps
       local layout=def and def.midLayout
       local parts={}
-      local key=tostring(def).."#"..tostring(T._gen or 0)
+      local key=tostring(def).."#"..tostring(T._gen or 0).."^"..EDGE
+      do
+        -- an edited map's copy of the tiles, drawn again
+        local own=def and type(T._pairs)=="table" and T._pairs[def.pair or (layout and layout.pair) or false]
+        if own and own._editorDrawn then key=key.."@"..tostring(own._editorDrawn) end
+      end
       if layout and layout.width then
         parts[1]={x0=0,y0=0,L=layout,pair=def.pair or layout.pair}
         local joined={}
@@ -493,7 +714,8 @@ return function(data, encode)
               local pair=L.pair or n.def.pair
               parts[#parts+1]={x0=x0,y0=y0,L=L,pair=pair}
               local ts=T._pairs and T._pairs[pair]
-              key=key.."|"..tostring(n.map or n.mapId or n.dir)..":"..off..(ts and ts.imageData and "+" or "-")
+              key=key.."|"..tostring(n.map or n.mapId or n.dir)..":"..off..(ts and (ts.imageData or ts._editorRebuild) and "+" or "-")
+                ..tostring(ts and ts._editorDrawn or "")
             end
           end
         end
@@ -547,10 +769,10 @@ return function(data, encode)
       local BIG=65536
       local ts1=parts[1].ts
       local pixel=nil
-      if px and ts1 and ts1.imageData then
+      if px and ts1 and tilePixels(ts1) then
         pixel=function(cm,x,y)
           local ts=parts[math.floor(cm/BIG)+1].ts
-          local under,over=ts and ts.imageData,ts and ts.overImageData
+          local under,over=tilePixels(ts)
           if not under then return false,false end
           local slot=T.slotFor(ts,cm%BIG)
           local sx,sy=(slot%ts.cols)*16+x,math.floor(slot/ts.cols)*16+y
@@ -594,34 +816,43 @@ return function(data, encode)
     local function seasonLook()
       local key=currentSeason()
       if not (season and season.recolour and key and seCore.LOOKS[key]) then return nil end
-      local gen=T._gen or 0
+      local edited,sig=shownEdited()
+      local gen=tostring(T._gen or 0).."/"..sig.."/"..cutSig
       if seasonFor~=key or seasonGen~=gen or not seasonImage then
         seasonFor,seasonGen=key,gen
         local data=love.image.newImageData(1024,32)
         local done,any={},false
+        local function colour(r,g,b)
+          local k=r*1024+g*32+b
+          if done[k] then return end
+          done[k]=true
+          if key=="winter" then
+            -- greens: the autumn colour under snow
+            local ar,ag,ab,snow=seCore.winterParts(r,g,b)
+            if ar then data:setPixel(r+g*32,b,ar,ag,ab,0.5+snow*0.5);any=true
+            else
+              -- ground: dusted with snow
+              ar,ag,ab=seCore.dust(r,g,b)
+              if ar then data:setPixel(r+g*32,b,ar,ag,ab,0.3);any=true end
+            end
+          else
+            local nr,ng,nb=seCore.recolour(key,r,g,b)
+            if nr then data:setPixel(r+g*32,b,nr/31,ng/31,nb/31,1);any=true end
+          end
+        end
         for _,ts in pairs(T._pairs or {}) do
           for p=0,15 do
             local row=type(ts)=="table" and ts.bgr and ts.bgr[p]
-            if row then for c=0,15 do if row[c] then
-              local r,g,b=dnCore.bgr5(row[c])
-              local k=r*1024+g*32+b
-              if not done[k] then
-                done[k]=true
-                if key=="winter" then
-                  -- greens: the autumn colour under snow
-                  local ar,ag,ab,snow=seCore.winterParts(r,g,b)
-                  if ar then data:setPixel(r+g*32,b,ar,ag,ab,0.5+snow*0.5);any=true
-                  else
-                    -- ground: dusted with snow
-                    ar,ag,ab=seCore.dust(r,g,b)
-                    if ar then data:setPixel(r+g*32,b,ar,ag,ab,0.3);any=true end
-                  end
-                else
-                  local nr,ng,nb=seCore.recolour(key,r,g,b)
-                  if nr then data:setPixel(r+g*32,b,nr/31,ng/31,nb/31,1);any=true end
-                end
-              end
-            end end end
+            if row then for c=0,15 do if row[c] then colour(dnCore.bgr5(row[c])) end end end
+          end
+        end
+        -- the small trees Cut takes down
+        for k in pairs(cutColours) do colour(math.floor(k/1024),math.floor(k/32)%32,k%32) end
+        -- maps edited in the editor can use tilesets of the mod's own, which have no palettes:
+        -- the colours are taken from the picture of the shown maps' tiles
+        for _,ts in ipairs(edited) do
+          for k in pairs(tileColours(ts)) do
+            colour(math.floor(k/1024),math.floor(k/32)%32,k%32)
           end
         end
         if seasonImage and seasonImage.release then seasonImage:release() end
@@ -632,23 +863,27 @@ return function(data, encode)
       return seasonAny and seasonImage or nil
     end
 
-    -- Footprints in the snow
+    -- Footprints and tyre tracks in the snow, and on sand in a game that draws none itself
+    -- (FireRed / LeafGreen have no footprint pictures of their own: Hoenn's beaches and desert,
+    -- brought in from Emerald, get Emerald's)
     do
       local okFE,FieldEffects=pcall(require,"src.core.game3.field_effects")
       local okP,Player=pcall(require,"src.core.game3.player")
-      if season and season.footprints and season.recolour and okFE and type(FieldEffects)=="table"
+      local snowPrints=season and season.footprints and season.recolour
+      if okFE and type(FieldEffects)=="table"
           and type(FieldEffects.groundEffects)=="function" and type(FieldEffects.drawBehind)=="function"
           and okP and type(Player)=="table" then
         local FX="/field_effects/"
         local function try(name) local ok,m=pcall(require,name) return ok and type(m)=="table" and m or nil end
         -- the footprint picture
-        local function readPicture(name)
+        local function readPicture(name,frames)
+          local size=16*16*frames*4
           local Paths=try("src.core.game3.cache_paths")
           local root=(Paths and Paths.CACHE_ROOT) or "data/generated/gba"
           local cache=FieldEffects._cache
           if cache and cache.read then
             local ok,raw=pcall(cache.read,cache,root..FX..name..".rgba")
-            if ok and type(raw)=="string" and #raw==16*32*4 then return raw end
+            if ok and type(raw)=="string" and #raw==size then return raw end
           end
           local CacheFs,GV,Contract=try("src.import.CacheFs"),try("src.core.GameVersion"),try("src.import.CacheContract")
           if not (CacheFs and GV and Contract and CacheFs.readAt) then return nil end
@@ -661,46 +896,59 @@ return function(data, encode)
                   or marker:sub(1,#format)~=format then return nil end
               return CacheFs.readAt(prefix.."data/generated/gba"..FX..name..".rgba")
             end)
-            if ok and type(raw)=="string" and #raw==16*32*4 then return raw end
+            if ok and type(raw)=="string" and #raw==size then return raw end
           end
           return nil
         end
         local sheets={} -- name -> {image, quads} or false
-        local function sheet(name)
-          local sh=sheets[name]
+        -- `plain`: the picture in its own colours (sand); otherwise in the snow print's
+        local function sheet(name,frames,plain)
+          local key=plain and (name..":plain") or name
+          local sh=sheets[key]
           if sh~=nil then return sh or nil end
-          sheets[name]=false
-          local raw=readPicture(name)
+          sheets[key]=false
+          frames=frames or 2
+          local raw=readPicture(name,frames)
           if not raw then return nil end
           local ok,made=pcall(function()
-            local data=love.image.newImageData(16,32,"rgba8",raw)
-            local lo,hi=2,-1
-            data:mapPixel(function(_,_,r,g,b,a)
-              if a>0.5 then local v=math.max(r,g,b) lo=math.min(lo,v) hi=math.max(hi,v) end
-              return r,g,b,a
-            end)
-            data:mapPixel(function(_,_,r,g,b,a)
-              if a<=0.5 then return 0,0,0,0 end
-              local nr,ng,nb=seCore.printColour(hi>lo and (math.max(r,g,b)-lo)/(hi-lo) or 0)
-              return nr,ng,nb,1
-            end)
-            local image=love.graphics.newImage(data)
+            local data=love.image.newImageData(16,16*frames,"rgba8",raw)
+            if not plain then
+              local lo,hi=2,-1
+              data:mapPixel(function(_,_,r,g,b,a)
+                if a>0.5 then local v=math.max(r,g,b) lo=math.min(lo,v) hi=math.max(hi,v) end
+                return r,g,b,a
+              end)
+              data:mapPixel(function(_,_,r,g,b,a)
+                if a<=0.5 then return 0,0,0,0 end
+                local nr,ng,nb=seCore.printColour(hi>lo and (math.max(r,g,b)-lo)/(hi-lo) or 0)
+                return nr,ng,nb,1
+              end)
+            end
+            -- Each frame gets a clear row above and below it on the sheet. Prints are drawn mirrored
+            -- for some directions, and a mirrored frame's edge could pick up the first row of the
+            -- next frame: a stray light pixel beside the print.
+            local spaced=love.image.newImageData(16,18*frames)
+            for i=0,frames-1 do spaced:paste(data,0,18*i+1,0,16*i,16,16) end
+            local image=love.graphics.newImage(spaced)
             image:setFilter("nearest","nearest")
-            return {image=image,quads={[0]=love.graphics.newQuad(0,0,16,16,16,32),[1]=love.graphics.newQuad(0,16,16,16,16,32)}}
+            local quads={}
+            for i=0,frames-1 do quads[i]=love.graphics.newQuad(0,18*i+1,16,16,16,18*frames) end
+            return {image=image,quads=quads,data=spaced,frames=frames,thinned={}}
           end)
-          if ok and made then sheets[name]=made end
-          return sheets[name] or nil
+          if ok and made then sheets[key]=made end
+          return sheets[key] or nil
         end
         -- is a metatile's ground snowy in winter?
         local memo,memoGen={},-1
         local function snowyTile(pair,mid)
-          local gen=T._gen or 0
+          local own=T._pairs and T._pairs[pair]
+          local gen=tostring(T._gen or 0).."/"..tostring(own and own._editorDrawn or "")
           if gen~=memoGen then memo,memoGen={},gen end
           local key=tostring(pair).."#"..tostring(mid)
           local v=memo[key]
           if v~=nil then return v end
           local ts=T._pairs and T._pairs[pair]
-          local under,over=ts and ts.imageData,ts and ts.overImageData
+          local under,over=tilePixels(ts)
           if not under then return false end -- not loaded yet: asked again later
           local slot=T.slotFor(ts,mid)
           local bx,by=(slot%ts.cols)*16,math.floor(slot/ts.cols)*16
@@ -716,7 +964,37 @@ return function(data, encode)
           return v
         end
         local function snowOn()
-          return currentSeason()=="winter" and outdoors()
+          return snowPrints and currentSeason()=="winter" and outdoors()
+        end
+        -- Does the game draw sand footprints itself? (It needs its own footprint pictures.)
+        local ownSand=nil
+        local function gameDrawsSand()
+          if ownSand==nil then
+            local ok,o=pcall(function() return FieldEffects.manifestObject and FieldEffects.manifestObject("sand_footprints") end)
+            ownSand=ok and o~=nil
+          end
+          return ownSand
+        end
+        -- which footprint a cell's ground leaves: "sand_footprints", "deep_sand_footprints" or nil
+        local sandKinds=nil
+        local function sandCell(cx,cy)
+          local game=GameRuntime and GameRuntime._game
+          local id=(game and game.currentMap) or (Map and Map.current)
+          local def=id and game and game.data and game.data.maps and game.data.maps[id]
+          if not (def and Map and Map.worldMidAt) then return nil end
+          local ok,mid,pair=pcall(Map.worldMidAt,cx,cy,def)
+          if not ok or not mid or not pair then return nil end
+          if sandKinds==nil then
+            sandKinds={}
+            local MB=try("src.core.game3.mb")
+            for n,kind in pairs({SAND="sand_footprints",FOOTPRINTS="sand_footprints",DEEP_SAND="deep_sand_footprints"}) do
+              local okB,b=pcall(function() return MB and MB.id(n) end)
+              if okB and b~=nil then sandKinds[b]=kind end
+            end
+          end
+          local IS=try("src.core.game3.scripting.interaction_scripts")
+          local beh=IS and IS.behaviors and IS.behaviors[pair]
+          return beh and sandKinds[beh[mid]] or nil
         end
         local grassy=nil -- behaviours that are tall / long grass
         local function snowyCell(cx,cy)
@@ -746,9 +1024,68 @@ return function(data, encode)
           return snowyTile(pair,mid)
         end
 
+        -- A print fades by losing pixels, not by going see-through. A see-through pixel makes a
+        -- colour half way between the print and the ground, and the day/night and season colours
+        -- go by exact colour: now and then such a half-way colour was one of theirs (a lit
+        -- window's, say) and showed as a stray bright pixel as the print went.
+        -- `eighths`: how much of the print is left, 1..8
+        local BAYER={0,8,2,10, 12,4,14,6, 3,11,1,9, 15,7,13,5}
+        local function thinned(sh,eighths)
+          if eighths>=8 or not sh.data then return sh.image end
+          local img=sh.thinned[eighths]
+          if img~=nil then return img or sh.image end
+          sh.thinned[eighths]=false
+          pcall(function()
+            local data=love.image.newImageData(16,18*sh.frames)
+            data:paste(sh.data,0,0,0,0,16,18*sh.frames)
+            data:mapPixel(function(x,y,r,g,b,a)
+              if BAYER[(y%4)*4+(x%4)+1]>=eighths*2 then return 0,0,0,0 end
+              return r,g,b,a
+            end)
+            local made=love.graphics.newImage(data)
+            made:setFilter("nearest","nearest")
+            sh.thinned[eighths]=made
+          end)
+          return sh.thinned[eighths] or sh.image
+        end
         local prints={}
         local lastMap,lastCx,lastCy,lastMoving=nil,nil,nil,false
+        local lastDir=nil -- the direction of the player's last step, for tyre tracks
+        local walkers=setmetatable({},{__mode="k"}) -- other people: their last seen step
         local SAND={sand_footprints=true,deep_sand_footprints=true}
+        local MAX_PRINTS=96
+        local function addPrint(sh,cx,cy,frame,hflip,vflip)
+          if #prints>=MAX_PRINTS then table.remove(prints,1) end
+          prints[#prints+1]={sheet=sh,cx=cx,cy=cy,frame=frame,hflip=hflip,vflip=vflip,timer=0,alpha=1}
+        end
+        -- other people walking on snow
+        local function walkerPrints(snow)
+          local Objects=try("src.core.game3.objects")
+          if not (Objects and type(Objects._order)=="table" and type(Objects._byId)=="table") then return end
+          for _,lid in ipairs(Objects._order) do
+            local eo=Objects._byId[lid]
+            if type(eo)=="table" then
+              local w=walkers[eo]
+              if not w then w={} walkers[eo]=w end
+              local moving=eo.moving==true
+              local began=moving and (not w.moving or w.tx~=eo.targetX or w.ty~=eo.targetY)
+              w.moving,w.tx,w.ty=moving,eo.targetX,eo.targetY
+              if began and eo.visible and not eo.hidden and not eo.invisible
+                  and eo.cellX and eo.cellY and (eo.targetX~=eo.cellX or eo.targetY~=eo.cellY) then
+                local sh=nil
+                if snow and snowyCell(eo.cellX,eo.cellY) then sh=sheet("sand_footprints")
+                elseif not gameDrawsSand() then
+                  local kind=sandCell(eo.cellX,eo.cellY)
+                  if kind then sh=sheet(kind,2,true) or sheet("sand_footprints",2,true) end
+                end
+                if sh then
+                  local f=seCore.PRINT_FRAMES[eo.facing] or seCore.PRINT_FRAMES.down
+                  addPrint(sh,eo.cellX,eo.cellY,f[1],f[2],f[3])
+                end
+              end
+            end
+          end
+        end
         local function wrapTable(tbl,name,key,fn)
           if not tbl[key] then
             tbl[key]=true
@@ -759,10 +1096,15 @@ return function(data, encode)
         end
         wrapTable(FieldEffects,"groundEffects","editor.gen3.season.steps",function(proceed,...)
           local before=#(FieldEffects._anims or {})
+          local FxRse=try("src.core.game3.field_effects_rse")
+          local beforeRse=FxRse and type(FxRse._list)=="table" and #FxRse._list or nil
           local out=proceed(...)
           pcall(function()
             local map=Map and Map.current
-            if map~=lastMap then lastMap,prints,lastCx,lastCy,lastMoving=map,{},nil,nil,false end
+            if map~=lastMap then
+              lastMap,prints,lastCx,lastCy,lastMoving,lastDir=map,{},nil,nil,false,nil
+              walkers=setmetatable({},{__mode="k"})
+            end
             for i=#prints,1,-1 do
               local p=prints[i]
               p.timer=p.timer+1
@@ -770,13 +1112,49 @@ return function(data, encode)
               if p.timer>41 then p.alpha=math.max(0,(57-p.timer)/16) end
               if p.timer>=57 then table.remove(prints,i) end
             end
+            local snow=snowOn()
+            walkerPrints(snow)
             local g=FieldEffects._ground
             if not g or g.cx==nil then return end
             local moving=g.moving==true
             local began=moving and (not lastMoving or g.cx~=lastCx or g.cy~=lastCy)
             lastCx,lastCy,lastMoving=g.cx,g.cy,moving
-            if not began or g.px==nil or (g.px==g.cx and g.py==g.cy) then return end
-            if not snowOn() then return end
+            if not began then return end
+            local from=lastDir or Player.facing
+            lastDir=Player.facing
+            if g.px==nil or (g.px==g.cx and g.py==g.cy) then return end
+            if Player.surfing then return end
+            -- sand, in a game that draws no footprints of its own
+            local sand=(not gameDrawsSand()) and sandCell(g.px,g.py) or nil
+            if sand and not (snow and snowyCell(g.px,g.py)) then
+              if Player.biking then
+                local sh=sheet("bike_tire_tracks",4,true)
+                if sh then addPrint(sh,g.px,g.py,seCore.tireFrame(from,Player.facing)) end
+              else
+                local sh=sheet(sand,2,true) or sheet("sand_footprints",2,true)
+                local f=seCore.PRINT_FRAMES[Player.facing] or seCore.PRINT_FRAMES.down
+                if sh then addPrint(sh,g.px,g.py,f[1],f[2],f[3]) end
+              end
+              return
+            end
+            if not snow then return end
+            -- on the bike: a tyre track
+            if Player.biking then
+              -- the game's own track on sand for this step, if it made one
+              local own=nil
+              if beforeRse then
+                for i=#FxRse._list,beforeRse+1,-1 do
+                  local e=FxRse._list[i]
+                  if type(e)=="table" and e.name=="bike_tire_tracks" then own=i break end
+                end
+              end
+              if not own and not snowyCell(g.px,g.py) then return end
+              local sh=sheet("bike_tire_tracks",4)
+              if not sh then return end
+              if own then table.remove(FxRse._list,own) end
+              addPrint(sh,g.px,g.py,seCore.tireFrame(from,Player.facing))
+              return
+            end
             -- the game's own sand footprint for this step, if it made one
             local name="sand_footprints"
             local anims=FieldEffects._anims or {}
@@ -785,13 +1163,12 @@ return function(data, encode)
               local a=anims[i]
               if type(a)=="table" and a.kind=="tracks" and SAND[a.sheet] and a.cx==g.px and a.cy==g.py then own=i name=a.sheet break end
             end
-            if Player.biking or Player.surfing then return end
             if not own and not snowyCell(g.px,g.py) then return end
             local sh=sheet(name) or sheet("sand_footprints")
             if not sh then return end
             if own then table.remove(anims,own) end
             local f=seCore.PRINT_FRAMES[Player.facing] or seCore.PRINT_FRAMES.down
-            prints[#prints+1]={sheet=sh,cx=g.px,cy=g.py,frame=f[1],hflip=f[2],vflip=f[3],timer=0,alpha=1}
+            addPrint(sh,g.px,g.py,f[1],f[2],f[3])
           end)
           return out
         end)
@@ -804,9 +1181,9 @@ return function(data, encode)
               love.graphics.setBlendMode("alpha")
               for _,p in ipairs(prints) do
                 if p.alpha>0 then
-                  love.graphics.setColor(1,1,1,p.alpha)
-                  love.graphics.draw(p.sheet.image,p.sheet.quads[p.frame],p.cx*16-camX+(p.hflip and 16 or 0),
-                    p.cy*16-camY+(p.vflip and 16 or 0),0,p.hflip and -1 or 1,p.vflip and -1 or 1)
+                  love.graphics.setColor(1,1,1,1)
+                  love.graphics.draw(thinned(p.sheet,math.max(1,math.ceil(p.alpha*8))),p.sheet.quads[p.frame],math.floor(p.cx*16-camX+0.5)+(p.hflip and 16 or 0),
+                    math.floor(p.cy*16-camY+0.5)+(p.vflip and 16 or 0),0,p.hflip and -1 or 1,p.vflip and -1 or 1)
                 end
               end
               love.graphics.pop()
@@ -829,6 +1206,7 @@ return function(data, encode)
     end
 
     local paintOn=false
+    local paintGen=nil -- the game's count of tilesets loaded, when the night colours were last chosen
     mod.hooks:wrap("editor.gen3.daynight.world",function(proceed,self,...)
       local canvas=self and self.worldCanvas
       local wasTinting=false
@@ -837,7 +1215,20 @@ return function(data, encode)
       if daynight.paint and #daynight.paint>0 and not battle then
         tint()
         local want=out and period=="night"
-        if want then resolveLit();resolvePaint() end
+        if want then
+          -- Tilesets load as they are needed. A night colour must not be a colour any tileset in memory
+          -- uses, or that tileset's own pixels would stay bright at night; so when another tileset has
+          -- been loaded, the night pixels come off and the colours are chosen again.
+          local gen=T._gen
+          if paintColours and gen~=paintGen then
+            nightPixels(false)
+            paintColours,lit,litReady=nil,{},false
+            litVersion=litVersion+1
+            paintOn=false
+          end
+          resolveLit();resolvePaint()
+          paintGen=gen
+        end
         -- once a second, settle the night pixels
         if want~=paintOn or last~=(self._dnPaintCheck or 0) then
           self._dnPaintCheck=last
@@ -882,7 +1273,8 @@ return function(data, encode)
             love.graphics.setBlendMode("replace")
             love.graphics.setCanvas(scratch)
             shader:send("tint",{r,g,b})
-            if litCount~=#lit or not litImage then
+            if litCount~=#lit or litSeen~=litVersion or not litImage then
+              litSeen=litVersion
               -- the lit colours as a lookup picture
               local data=love.image.newImageData(1024,32)
               for _,c in ipairs(lit) do data:setPixel(c[1]+c[2]*32,c[3],1,1,1,1) end
@@ -912,7 +1304,7 @@ return function(data, encode)
                   local id=(game and game.currentMap) or (Map and Map.current)
                   at=game and game.data and game.data.maps and game.data.maps[id]
                 end
-                mImg,mW,mH=floorMask(at)
+                mImg,mW,mH=floorMask(at,math.ceil(math.max(w,h)/32)+1)
                 local e=mImg and maskEdge or 0
                 shader:send("camPos",{(tonumber(cx) or 0)+e,(tonumber(cy) or 0)+e})
               end

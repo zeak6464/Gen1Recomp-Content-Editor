@@ -7,6 +7,10 @@ local kinds={{id="land",label="Grass",count=12},{id="water",label="Surf",count=5
   {id="rocks",label="Rock Smash",count=5},{id="fishing",label="Fishing",count=10}}
 local times={{id="all",label="All day"},{id="morning",label="Morning",tip="Its own list in the morning (GFX > Day & night)"},
   {id="day",label="Day",tip="Its own list by day"},{id="night",label="Night",tip="Its own list at night"}}
+local seasons={{id="year",label="All year",tip="The table's usual lists"},
+  {id="spring",label="Spring",tip="Its own lists in spring (GAME PATCHES > Real Time Clock > Seasons)"},
+  {id="summer",label="Summer",tip="Its own lists in summer"},{id="autumn",label="Autumn",tip="Its own lists in autumn"},
+  {id="winter",label="Winter",tip="Its own lists in winter"}}
 function M.draw(S,x,y,w,h,App)
   require("Gen3ContentAdapter").prepare(S)
   local s=Kit.scale
@@ -35,7 +39,13 @@ function M.draw(S,x,y,w,h,App)
   S.g3EncounterId=S.g3EncounterId or ids[1]
   local fx,fw=List.drawList(S,App,x,y,w,h,"WILD ENCOUNTERS",ids,
     {selKey="g3EncounterId",queryKey="encounterQuery",offsetKey="encounterOffset",label=labels.map,
-    isOwned=function(id) return S.project.encounters[id]~=nil or DN0.hasTimeLists(S.project,id,"land") or DN0.hasTimeLists(S.project,id,"water") or DN0.hasTimeLists(S.project,id,"rocks") or DN0.hasTimeLists(S.project,id,"fishing") end})
+    isOwned=function(id)
+      if S.project.encounters[id]~=nil then return true end
+      for _,k in ipairs(kinds) do
+        if DN0.hasTimeLists(S.project,id,k.id) or DN0.hasSeasonLists(S.project,id,k.id) then return true end
+      end
+      return false
+    end})
   local id=S.g3EncounterId
   local rec=id and (S.project.encounters[id] or S.data.encounters[id])
   if not rec then Kit.caption(fx,y,"Select an encounter table");return end
@@ -51,14 +61,21 @@ function M.draw(S,x,y,w,h,App)
   -- fills these in from Pokemon Crystal on FireRed's own tables -- from
   -- there they're just this table's own lists, edited the same as any other.
   local DN=require("Gen3DayNight")
+  -- Seasons: each can have an all-day list, or morning, day and night lists, of its own
+  top=List.modeChips(S,"g3EncounterSeason",seasons,fx,top,s)
   top=List.modeChips(S,"g3EncounterTime",times,fx,top,s)
   local period=S.g3EncounterTime or "all"
+  local season=DN.isSeasonKey(S.g3EncounterSeason) and S.g3EncounterSeason or nil
+  local seasonal=season~=nil
+  local seasonName=season and (season:sub(1,1):upper()..season:sub(2)) or nil
+  local listKey=DN.listKey(season,period) -- nil for the table's own all-day list
   local function defaultArea()
     local slots={};for i=1,def.count do slots[i]={species="PIDGEY",minLevel=2,maxLevel=5} end
     return {rate=20,slots=slots}
   end
   local area,write
   local timed=DN.hasTimeLists(S.project,id,kind)
+  if seasonal then timed=DN.hasSeasonTimeLists(S.project,id,season,kind) end
   local clockOn=DN.enabled(S.project)
   local timeOn=clockOn and DN.encountersEnabled(S.project)
   local pinned=DN.isAllDay(S.project,id,kind)
@@ -69,9 +86,22 @@ function M.draw(S,x,y,w,h,App)
   -- Morning / day / night lists only while the real time clock and its
   -- Encounter tables are on (GAME PATCHES); otherwise the all-day list is
   -- the only one, and the only one you can set.
+  if seasonal and not DN.seasonEncountersEnabled(S.project) then
+    hint(require("Gen3Season").enabled(S.project) and "Turn on GAME PATCHES > Real Time Clock > Seasonal encounters to set encounter tables by season"
+      or "Turn on GAME PATCHES > Real Time Clock > Seasons to set encounter tables by season",PAL.yellow)
+    return
+  end
   if period~="all" and not timeOn then
     hint(clockOn and "Turn on GAME PATCHES > Real Time Clock > Encounter tables to set Morning, Day and Night encounter tables"
       or "Turn on GAME PATCHES > Real Time Clock to set Morning, Day and Night encounter tables",PAL.yellow)
+    return
+  end
+  if seasonal and not DN.hasSeasonLists(S.project,id,kind,season) then
+    Kit.caption(fx,top,("%s uses the table's usual %s lists"):format(seasonName,def.label))
+    if Kit.button(fx,top+36*s,340*s,28*s,"Give "..season.." its own lists",{kind="good",
+        tooltip="Starts as a copy of the usual lists: all day, and morning, day and night if the table has them"}) then
+      DN.startSeasonLists(S.project,id,season,kind,rec[kind] or defaultArea());App.markDirty()
+    end
     return
   end
   if timeOn and pinned and (period~="all" or changes) then
@@ -90,28 +120,39 @@ function M.draw(S,x,y,w,h,App)
     keepAllDayChip()
     if timeOn and timed and not pinned then
       -- Off while morning, day and night have lists of their own.
-      Kit.caption(fx,top,"All-day "..def.label.." list is off: morning, day and night have their own lists")
+      Kit.caption(fx,top,(seasonal and (seasonName.."'s all-day ") or "All-day ")..def.label.." list is off: morning, day and night have their own lists")
       if Kit.button(fx,top+36*s,260*s,28*s,"Back to one all-day list",{kind="ghost",
-          tooltip="Removes the morning, day and night lists"}) then
-        DN.clearTimeLists(S.project,id,kind);App.markDirty()
+          tooltip=seasonal and ("Removes "..season.."'s morning, day and night lists") or "Removes the morning, day and night lists"}) then
+        if seasonal then DN.clearSeasonTimeLists(S.project,id,season,kind) else DN.clearTimeLists(S.project,id,kind);DN.syncRouteLists(S,true) end
+        App.markDirty()
       end
       return
     end
-    area=rec[kind]
-    write=function(fn) rec=mutate();fn(rec[kind]) end
+    if seasonal then
+      area=DN.timeArea(S.project,id,listKey,kind)
+      write=function(fn) fn(DN.timeArea(S.project,id,listKey,kind)) end
+    else
+      area=rec[kind]
+      write=function(fn) rec=mutate();fn(rec[kind]) end
+    end
   else
     local cfg=DN.settings(S.project)
     local after={morning="day",day="night",night="morning"}
-    hint(("%s %d:00 to %d:00"):format(period=="morning" and "Morning" or period=="day" and "Day" or "Night",
+    hint(("%s%s %d:00 to %d:00"):format(seasonal and (seasonName.." ") or "",
+      seasonal and period or (period=="morning" and "Morning" or period=="day" and "Day" or "Night"),
       cfg[period],cfg[after[period]]))
-    area=DN.timeArea(S.project,id,period,kind)
-    write=function(fn) fn(DN.timeArea(S.project,id,period,kind)) end
+    area=DN.timeArea(S.project,id,listKey,kind)
+    write=function(fn) fn(DN.timeArea(S.project,id,listKey,kind)) end
     if not area then
       Kit.caption(fx,top,timed and ("No "..def.label.." list for this time yet")
-        or ("Uses the all-day "..def.label.." list"))
-      if Kit.button(fx,top+36*s,340*s,28*s,timed and "Give it its own list" or "Give morning, day and night their own lists",{kind="good",
+        or (seasonal and ("Uses "..season.."'s all-day "..def.label.." list") or ("Uses the all-day "..def.label.." list")))
+      local label=timed and "Give it its own list" or "Give morning, day and night their own lists"
+      if seasonal and not timed then label="Give "..season.."'s morning, day and night their own lists" end
+      if Kit.button(fx,top+36*s,380*s,28*s,label,{kind="good",
           tooltip="Each starts as a copy of the all-day list, which is then off"}) then
-        DN.startTimeLists(S.project,id,kind,rec[kind] or defaultArea());App.markDirty()
+        if seasonal then DN.startSeasonTimeLists(S.project,id,season,kind,rec[kind] or defaultArea())
+        else DN.startTimeLists(S.project,id,kind,rec[kind] or defaultArea());DN.syncRouteLists(S,true) end
+        App.markDirty()
       end
       return
     end
@@ -119,20 +160,28 @@ function M.draw(S,x,y,w,h,App)
   if not area then
     Kit.caption(fx,top,"No "..def.label.." encounters on this map")
     if Kit.button(fx,top+36*s,210*s,28*s,"Add encounter table",{kind="good"}) then
-      rec=mutate();rec[kind]=defaultArea();App.markDirty()
+      if seasonal then DN.setTimeArea(S.project,id,listKey,kind,defaultArea())
+      else rec=mutate();rec[kind]=defaultArea() end
+      App.markDirty()
     end
     return
   end
-  local tag=period..kind
+  local tag=(listKey or "all")..kind
   Kit.caption(fx,top,"Encounter rate")
   local rate=math.max(0,math.min(255,math.floor(List.num(App,"g3_enc_rate"..tag,fx+150*s,top,100*s,28*s,area.rate or 0))))
   if rate~=area.rate then write(function(a) a.rate=rate end);App.markDirty() end
   if Kit.button(fx+270*s,top,150*s,28*s,"Disable table",{}) then
     write(function(a) a.rate=0 end);App.markDirty()
   end
-  if period~="all" and Kit.button(fx+426*s,top,220*s,28*s,"Back to one all-day list",{kind="ghost",
+  if seasonal and period=="all" then
+    if Kit.button(fx+426*s,top,220*s,28*s,"Remove "..season.."'s lists",{kind="ghost",
+        tooltip=seasonName.." goes back to the table's usual lists"}) then
+      DN.clearSeasonLists(S.project,id,kind,season);App.markDirty();return
+    end
+  elseif period~="all" and Kit.button(fx+426*s,top,220*s,28*s,"Back to one all-day list",{kind="ghost",
       tooltip="Removes the morning, day and night lists; the all-day list is on again"}) then
-    DN.clearTimeLists(S.project,id,kind);App.markDirty();return
+    if seasonal then DN.clearSeasonTimeLists(S.project,id,season,kind) else DN.clearTimeLists(S.project,id,kind);DN.syncRouteLists(S,true) end
+    App.markDirty();return
   end
   top=top+38*s
   Kit.caption(fx,top,kind=="fishing" and "Slots 1–2 Old Rod, 3–5 Good Rod, 6–10 Super Rod" or "Slot order preserves the game's encounter weights")
@@ -166,7 +215,7 @@ function M.draw(S,x,y,w,h,App)
     end
   end
   Pane.finish(S,"g3EncounterScroll",first,yy,view)
-  if period=="all" and S.project.encounters[id] and Kit.button(fx,y+h-32*s,130*s,28*s,"Revert map",{}) then
+  if period=="all" and not seasonal and S.project.encounters[id] and Kit.button(fx,y+h-32*s,130*s,28*s,"Revert map",{}) then
     S.project.encounters[id]=nil;App.markDirty()
   end
 end

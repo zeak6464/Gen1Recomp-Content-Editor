@@ -183,6 +183,73 @@ function M.install(mod,cfg)
     end)
   end
 
+  -- Pokemon Center healing machine. The screen above it (its picture, where it sits and how it blinks)
+  -- is each game's own, and a room from Emerald has Emerald's machine on the wall. In those rooms the
+  -- machine is given Emerald's screen (pokeemerald field_effect.c:413), read from the import; this game's
+  -- own rooms keep this game's.
+  do
+    local okHeal,Heal=pcall(require,"src.core.game3.pokecenter_heal")
+    local okProf,Profile=pcall(require,"src.core.game3.profile")
+    local okMap,Map=pcall(require,"src.core.game3.map")
+    if okHeal and okProf and type(Heal)=="table" and type(Profile)=="table"
+        and type(Heal.start)=="function" and type(Profile.forSession)=="function" then
+      local THEIRS={monitorCenter={124,24},monitor={sheet="pokecenter_monitor",w=24,h=16,corner={-12,-8},
+        seq={0,1,0,1,0,1,0,1},durs={16,16,16,16,16,16,16,16},loops=0}}
+      local function hookFn(tbl,name,key,fn)
+        if type(tbl[name])~="function" then return end
+        if not tbl[key] then
+          tbl[key]=true
+          local original=tbl[name]
+          tbl[name]=function(...) return Runtime.call(key,original,...) end
+        end
+        mod.hooks:wrap(key,fn)
+      end
+      local function inTheirRoom()
+        local def=okMap and type(Map)=="table" and Map.currentDef and Map.currentDef()
+        local pair=type(def)=="table" and (def.pair or (type(def.midLayout)=="table" and def.midLayout.pair))
+        return type(pair)=="string" and pair:sub(1,#M.PAIR)==M.PAIR
+      end
+      local scoped,rows=0,setmetatable({},{__mode="k"})
+      hookFn(Profile,"forSession","editor.gen3.emlink.healprofile",function(proceed,...)
+        local row=proceed(...)
+        if scoped<1 or type(row)~="table" then return row end
+        local theirs=rows[row]
+        if not theirs then
+          theirs=setmetatable({heal=THEIRS},{__index=row})
+          rows[row]=theirs
+        end
+        return theirs
+      end)
+      local function finish(ok,...)
+        scoped=scoped-1
+        if not ok then error((...),0) end
+        return ...
+      end
+      for _,name in ipairs({"start","step","drawBalls","drawMonitor","draw"}) do
+        hookFn(Heal,name,"editor.gen3.emlink.heal."..name,function(proceed,...)
+          if not inTheirRoom() then return proceed(...) end
+          scoped=scoped+1
+          return finish(pcall(proceed,...))
+        end)
+      end
+      -- the screen's picture is not in this game's files
+      local function healCache(cache)
+        if type(cache)~="table" or rawget(cache,"_editorEmLinkHeal") then return cache end
+        return setmetatable({_editorEmLinkHeal=true,read=function(_,rel)
+          local bytes=cache:read(rel)
+          if bytes==nil and type(rel)=="string" and rel:find("field_effects/"..THEIRS.monitor.sheet..".",1,true) then
+            bytes=read("data/generated/gba/field_effects/"..rel:match("([^/]+)$"))
+          end
+          return bytes
+        end},{__index=cache})
+      end
+      hookFn(Heal,"install","editor.gen3.emlink.healcache",function(proceed,cache,...)
+        return proceed(healCache(cache),...)
+      end)
+      if Heal._cache then Heal._cache=healCache(Heal._cache) end
+    end
+  end
+
   -- Doors. FireRed looks its door animations up by block, in its own table; a
   -- door on an Emerald tileset had none. Emerald's door table and door
   -- pictures (from the import) are used for those, the way Emerald does it
@@ -468,6 +535,27 @@ function M.install(mod,cfg)
       if not (n and n>=EMGFX) then return nil end
       return read(path:gsub("/ow/%d+%.","/ow/"..(n-EMGFX)..".",1))
     end}
+    -- Newer engines load sprites through a stream that keeps the cache it was made with,
+    -- so the import's sheet is decoded here and handed to the game ready-made.
+    local missing={}
+    local function fromImport(n)
+      if missing[n] then return nil end
+      local ok,spr=pcall(function()
+        local Decode=require("src.core.game3.asset_decode")
+        local meta=Decode.sprite(emCache,"data/generated/gba/ow",n)
+        if not meta then return nil end
+        local image=love.graphics.newImage(meta.imageData)
+        image:setFilter("nearest","nearest")
+        local w,h,count=meta.width,meta.height,meta.frameCount
+        local quads={}
+        for fi=0,count-1 do quads[fi]=love.graphics.newQuad(0,fi*h,w,h,w,h*count) end
+        meta.image,meta.quads,meta.bytes=image,quads,nil
+        return meta
+      end)
+      if ok and spr then OwSprites._loaded[n]=spr;return spr end
+      missing[n]=true
+      return nil
+    end
     mod.hooks:wrap("editor.gen3.emlink.sprite",function(proceed,gid,...)
       local n=tonumber(gid)
       if not (n and n>=EMGFX) or OwSprites._loaded[n] or not OwSprites._manifest then return proceed(gid,...) end
@@ -475,7 +563,8 @@ function M.install(mod,cfg)
       OwSprites._cache=emCache
       local ok,spr=pcall(proceed,gid,...)
       OwSprites._cache=cache
-      return ok and spr or nil
+      if ok and spr then return spr end
+      return fromImport(n)
     end)
     -- people on a neighbouring map: ids past the game's own are hidden there
     -- as "variable" sprites; Emerald's aren't
