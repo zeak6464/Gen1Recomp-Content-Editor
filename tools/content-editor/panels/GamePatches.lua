@@ -77,13 +77,47 @@ local function seasonText(S)
   return "Seasons", lines
 end
 
+local function hoennTimesText(S)
+  return "Hoenn day & night encounters", {
+    "On: Hoenn's grass routes get ready-made morning, day and night lists. The route keeps its own Pokemon; in the morning and at night two guests take a 10% and a 5% slot, one of Hoenn's own and one from another region. The day list is the route's own.",
+    "They are filled in as the route's own lists, so you can edit them in Encounters (pick a route, then Morning, Day or Night). A table that already has morning, day and night lists is left alone.",
+    "With Seasonal encounters on, each season's lists follow: a winter night has the night guests and the winter guests.",
+    "Off: the ready-made lists are taken back out and those routes use their all-day list. Lists you made or edited are kept. Encounter tables stays on, so your own morning, day and night lists still work.",
+    "It comes on with Encounter tables, and is off while that is off.",
+  }
+end
+
+local function ferryText(S)
+  local on = require("Gen3Ferry").enabled(S.project)
+  return "Ferry between regions", {
+    "On: a sailor is placed in Slateport Harbor, in Lilycove Harbor and by the dock in Vermilion City. He asks whether you want to sail to the other region, and a Yes takes you there: both Hoenn harbours sail to Vermilion, and Vermilion sails to Slateport.",
+    "Only the Champion may board: before the Hall of Fame the sailor says the ferry isn't for you yet.",
+    "Their events and words are your project's: reword them in Dialog. The sailors themselves are put on the maps in the game, so the harbour maps stay the game's own. Passengers land one step to the left of the sailor at the other end.",
+    "The game's own ferry attendants and their story are left alone. The other region has to be imported first (Import region, on this card).",
+    "Off: the sailors, their events and their words are taken back out.",
+    on and "It is on." or "It is off.",
+  }
+end
+
+local function seasonEncounterText(S)
+  return "Seasonal encounters", {
+    "On: every route of Kanto and Hoenn gets ready-made grass and surf lists for spring, summer, autumn and winter.",
+    "A route keeps its own Pokemon. Each season three guests take a 10%, a 4% and a 1% grass slot (one or two surf slots), at those slots' levels. The slots change with the season, so nothing a route has is gone all year.",
+    "Most guests are the region's own Pokemon from elsewhere in it. A few come from the other regions, where the region runs short (ice types in a Kanto winter) and on the rare slot, so players can work on the National Dex without trading.",
+    "Where a route has morning, day and night lists, each season has them too, with the same guests.",
+    "They are filled in as the route's own season lists, so you can edit them in Encounters (pick a season, then a time). A table that already has season lists is left alone.",
+    "Off: no season lists are used. The ready-made ones are taken back out; lists you made or edited are kept for when it's turned on again. It comes on with Seasons.",
+  }
+end
+
 local function encounterText(S)
   local DN = require("Gen3DayNight")
   if not DN.isKanto(S.project) then
     return "Encounter tables", {
       "On: an encounter table can have its own morning, day and night lists. In Encounters, pick a map, then Morning, Day or Night, and press Give morning, day and night their own lists.",
+      "Hoenn day & night encounters, the switch under this one, fills ready-made lists in for Hoenn's routes.",
       "Tables without lists of their own keep their all-day list at every time. Back to one all-day list or Keep the all-day list at every time takes one table out.",
-      "Off: every table uses its all-day list. Lists you made are kept for when it's turned on again.",
+      "Off: every table uses its all-day list. Lists you made or edited are kept for when it's turned on again.",
       "It's a setting of the real time clock: off while the clock is off, and on again when the clock is turned on.",
     }
   end
@@ -261,7 +295,7 @@ local function johtoText(S)
   }
 end
 
-M.describe = { johto = johtoText, johtohoenn = johtoText, johtokanto = johtoText, clock = clockText, encounters = encounterText, weather = weatherText, seasons = seasonText, clean = cleanText, split = splitText,
+M.describe = { johto = johtoText, johtohoenn = johtoText, johtokanto = johtoText, clock = clockText, encounters = encounterText, weather = weatherText, seasons = seasonText, seasonEncounters = seasonEncounterText, hoennTimes = hoennTimesText, frferry = ferryText, emferry = ferryText, clean = cleanText, split = splitText,
   systemClock = systemClockText, firered = fireRedText, frwild = fireRedText, frpeople = fireRedText,
   hoenn = hoennText, hoennwild = hoennText, hoennpeople = hoennText,
   kanto = kantoText, kantowild = kantoText, kantopeople = kantoText,
@@ -496,7 +530,7 @@ M.PATCHES = {
         -- Ruby, Sapphire, Emerald: no ready-made lists, only your own
         subtitleFor = function(S)
           return not dayNight().isKanto(S.project)
-            and "Morning, day and night encounter lists of your own (Encounters tab)" or nil
+            and "Morning, day and night encounter lists (Encounters tab)" or nil
         end,
         isOn = function(S) return dayNight().encountersEnabled(S.project) end,
         setOn = function(S, on)
@@ -515,6 +549,22 @@ M.PATCHES = {
           return on and "Encounter tables on: morning, day and night lists are used (set them in Encounters)"
             or "Encounter tables off: all-day lists used (your morning, day and night lists are kept)"
         end,
+      },
+      {
+        -- Ruby, Sapphire and Emerald only
+        id = "hoennTimes", rse = true, title = "Hoenn day & night encounters", subtitle = "Hoenn's routes get morning and night guest Pokemon, some from other regions; they can be edited",
+        isOn = function(S) return dayNight().routeTimesEnabled(S.project) end,
+        setOn = function(S, on)
+          if on and not dayNight().encountersEnabled(S.project) then
+            S.status = "Turn Encounter tables on first: Hoenn day & night encounters come on with them"
+            return false
+          end
+          local changed = dayNight().setRouteTimes(S.project, on)
+          if changed then dayNight().syncCrystalPopulation(S) end
+          return changed
+        end,
+        status = { on = "Hoenn day & night encounters on: the routes' morning and night lists are filled in (your own are kept), ready to edit",
+          off = "Hoenn day & night encounters off: the ready-made lists are taken back out (edited ones are kept)" },
       },
       {
         id = "weather", title = "Dynamic weather", subtitle = "Outdoor weather changes by the clock; FireRed / LeafGreen players need Ruby, Sapphire or Emerald imported",
@@ -542,13 +592,29 @@ M.PATCHES = {
         status = { on = "Seasons on: the game changes with the time of year (settings in GFX > Day & night)",
           off = "Seasons off: the game looks and plays the same all year (your season settings are kept)" },
       },
+      {
+        id = "seasonEncounters", title = "Seasonal encounters", subtitle = "Routes get a few guest Pokemon each season, some from other regions; they can be edited",
+        isOn = function(S) return dayNight().seasonEncountersEnabled(S.project) end,
+        setOn = function(S, on)
+          if on and not require("Gen3Season").enabled(S.project) then
+            S.status = "Turn Seasons on first: Seasonal encounters come on with them"
+            return false
+          end
+          local changed = dayNight().setSeasonEncounters(S.project, on)
+          if changed then dayNight().syncCrystalPopulation(S) end
+          return changed
+        end,
+        status = { on = "Seasonal encounters on: the routes' season lists are filled in (your own are kept), ready to edit",
+          off = "Seasonal encounters off: the ready-made season lists are taken back out (edited ones are kept, unused)" },
+      },
+      {
+        -- Ruby, Sapphire and Emerald only; works with the Real Time Clock on or off
+        id = "systemClock", rse = true, own = true, title = "System Clock", subtitle = "The bedroom clock is set from the PC's clock (works with the Real Time Clock on or off)",
+        isOn = function(S) return require("Gen3SystemClock").enabled(S.project) end,
+        setOn = function(S, on) return require("Gen3SystemClock").setEnabled(S.project, on) end,
+        status = { on = "System clock on", off = "System clock off" },
+      },
     },
-  },
-  {
-    id = "systemClock", rse = true, title = "System Clock", subtitle = "The bedroom clock is set from the PC's clock",
-    isOn = function(S) return require("Gen3SystemClock").enabled(S.project) end,
-    setOn = function(S, on) return require("Gen3SystemClock").setEnabled(S.project, on) end,
-    status = { on = "System clock on", off = "System clock off" },
   },
   {
     id = "firered", rse = true, title = "FireRed Maps", subtitle = "FireRed's maps and tilesets, from a FireRed or LeafGreen import",
@@ -585,6 +651,13 @@ M.PATCHES = {
         setOn = function(S, on) return require("Gen3FrLink").setPeople(S, on) end,
         status = { on = "People on: Kanto maps get FireRed's talkers, mart clerks and nurses",
           off = "People off: Kanto maps have only the people you make" },
+      },
+      {
+        id = "frferry", title = "Ferry between regions", subtitle = "A sailor at Slateport, Lilycove and Vermilion takes the Champion across",
+        isOn = function(S) return require("Gen3Ferry").enabled(S.project) end,
+        setOn = function(S, on) return require("Gen3Ferry").setEnabled(S, on) end,
+        status = { on = "Ferry on: a sailor stands at Slateport Harbor, Lilycove Harbor and Vermilion's dock (reword them in Dialog)",
+          off = "Ferry off: the sailors and their events are taken back out" },
       },
     },
   },
@@ -623,6 +696,13 @@ M.PATCHES = {
         setOn = function(S, on) return require("Gen3EmLink").setPeople(S, on) end,
         status = { on = "People on: Hoenn maps get Emerald's talkers, mart clerks and nurses",
           off = "People off: Hoenn maps have only the people you make" },
+      },
+      {
+        id = "emferry", title = "Ferry between regions", subtitle = "A sailor at Slateport, Lilycove and Vermilion takes the Champion across",
+        isOn = function(S) return require("Gen3Ferry").enabled(S.project) end,
+        setOn = function(S, on) return require("Gen3Ferry").setEnabled(S, on) end,
+        status = { on = "Ferry on: a sailor stands at Slateport Harbor, Lilycove Harbor and Vermilion's dock (reword them in Dialog)",
+          off = "Ferry off: the sailors and their events are taken back out" },
       },
     },
   },
@@ -698,7 +778,7 @@ local function patchCard(S, App, patch, x, y, w)
   local rx = x + w - colW - 16 * s
   local subs = {}
   for _, sub in ipairs(patch.subs or {}) do
-    if kanto(S) or not sub.kanto then subs[#subs + 1] = sub end
+    if (kanto(S) or not sub.kanto) and (not sub.rse or require("Generation").isRse(S)) then subs[#subs + 1] = sub end
   end
   local mainH = patch.settings and 132 or 96
   local subH = 62
@@ -740,8 +820,9 @@ local function patchCard(S, App, patch, x, y, w)
     love.graphics.setColor(1, 1, 1, 1)
     local ty = sy + 10 * s
     local ex = cx + 18 * s
-    Kit.text("small", sub.title, ex, ty, on and PAL.heading or PAL.faint)
-    Kit.text("micro", (sub.subtitleFor and sub.subtitleFor(S)) or sub.subtitle, ex, ty + 20 * s, on and PAL.muted or PAL.faint)
+    local lit = on or sub.own -- `own` subs don't need the patch above them
+    Kit.text("small", sub.title, ex, ty, lit and PAL.heading or PAL.faint)
+    Kit.text("micro", (sub.subtitleFor and sub.subtitleFor(S)) or sub.subtitle, ex, ty + 20 * s, lit and PAL.muted or PAL.faint)
     flip(S, App, sub, switch(srx, ty, sub.isOn(S), s, true))
     if Kit.button(srx, ty + 28 * s, subColW, 20 * s, "Description", { kind = "ghost", font = "micro",
         tooltip = "What " .. sub.title .. " does" }) then

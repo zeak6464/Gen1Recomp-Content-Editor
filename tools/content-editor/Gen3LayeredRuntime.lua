@@ -159,6 +159,7 @@ return "  local collisionModes="..encode(C.modes).."\n  local paintedCollision="
     end
     local function prepare(entry)
       entry.frameRefs,entry.resolved={},{}
+      entry.revs={}
       entry.depth=0
       for i,refs in ipairs(entry.slots) do
         entry.depth=math.max(entry.depth,#refs)
@@ -167,6 +168,7 @@ return "  local collisionModes="..encode(C.modes).."\n  local paintedCollision="
           local pair=ref.pair
           if pair and not entry.resolved[pair] then
             entry.resolved[pair]=assert(T.get(pair),"Missing native tileset "..pair)
+            entry.revs[pair]=entry.resolved[pair]._editorLayerRevision or 0
           end
           local source=layered.sources[ref.source]
           local frames=pair and (layered.animations[pair] or {})[ref.tile]
@@ -246,6 +248,26 @@ return "  local collisionModes="..encode(C.modes).."\n  local paintedCollision="
       if not (ts and ts.image) then ts=T.get(pair) end
       if ts and ts.image then return ts end
       return nil
+    end
+    -- Day and night (Gen3DayNightRuntime) writes its night pixels into the game's atlases and counts
+    -- each change in ts._editorLayerRevision. An edited map is drawn from its own copy of those tiles,
+    -- so the copy is drawn again when an atlas it was made from has changed or been loaded afresh.
+    local function refresh(entry)
+      if not T._editorDayNight or not entry.revs then return end
+      local changed=false
+      for pair,old in pairs(entry.resolved) do
+        local ts=loaded(pair)
+        if not ts then return end
+        if ts~=old or entry.revs[pair]~=(ts._editorLayerRevision or 0) then changed=true end
+      end
+      if not changed then return end
+      for pair in pairs(entry.resolved) do
+        local ts=loaded(pair)
+        entry.resolved[pair]=ts;entry.revs[pair]=ts._editorLayerRevision or 0
+      end
+      render(entry)
+      -- counted for code that reads the picture back (the seasons' snow)
+      entry.ts._editorDrawn=(entry.ts._editorDrawn or 0)+1
     end
     local function animate(entry)
       if #entry.frameRefs==0 then return end
@@ -355,6 +377,7 @@ return "  local collisionModes="..encode(C.modes).."\n  local paintedCollision="
       for i=0,#slots-1 do ts.midToSlot[i]=i end
       local pair="editor_"..mod.id.."_"..id
       local entry={ts=ts,slots=slots};prepare(entry);render(entry);built[id]=entry
+      ts._editorDrawn=1
       -- Window mode changes can clear Canvas contents without changing size.
       ts._editorRebuild=function() render(entry) end
       layered.maps[id]={cellWidth=width,cellHeight=height,slotRefs=slots,cellSlots=cellSlots}
@@ -406,6 +429,7 @@ return "  local collisionModes="..encode(C.modes).."\n  local paintedCollision="
             if oldOver then oldOver:release() end
           end
           prepare(entry);render(entry)
+          ts._editorDrawn=(ts._editorDrawn or 0)+1
         end)
         if not ok then print("[editor layers] map "..tostring(id).." script tile "..mid.." not drawn: "..tostring(err)) end
         local okView,FieldView=pcall(require,"src.core.game3.field_view")
@@ -464,6 +488,11 @@ return "  local collisionModes="..encode(C.modes).."\n  local paintedCollision="
             for _,r in ipairs(entry.slots[state.slot] or {}) do if r.pair then held[r.pair]=true end end
           end
         end
+        -- Day and night, seasons: the night pixels and the season's colours come from the game's
+        -- atlases, so every atlas a shown map was made from stays too.
+        if entry and T._editorDayNight then
+          for pair in pairs(entry.resolved or {}) do held[pair]=true end
+        end
       end
       return proceed(held,max,busy)
     end)
@@ -491,18 +520,18 @@ return "  local collisionModes="..encode(C.modes).."\n  local paintedCollision="
         end
         frameClock=frameClock+1/60
         local current=built[Map.current]
-        if current then animate(current) end
+        if current then refresh(current);animate(current) end
         local function shown(id) return lastKeep==nil or lastKeep["editor_"..mod.id.."_"..tostring(id)] end
         for _,n in ipairs(Map.neighborList or {}) do
           local id=n.map or n.mapId;local entry=built[id]
           if entry and entry~=current and entry.lastStep~=frameClock and shown(id) then
-            entry.lastStep=frameClock;animate(entry)
+            entry.lastStep=frameClock;refresh(entry);animate(entry)
           end
         end
         for _,n in ipairs(Map.world or {}) do
           local entry=built[n.id]
           if entry and entry~=current and entry.lastStep~=frameClock and shown(n.id) then
-            entry.lastStep=frameClock;animate(entry)
+            entry.lastStep=frameClock;refresh(entry);animate(entry)
           end
         end
         return result
