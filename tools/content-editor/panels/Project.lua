@@ -167,7 +167,9 @@ function Project.draw(S, x, y, w, h, App)
       if Kit.button(cx, cy, bw, chipH, mid, {
             kind = (S.project and S.project.id == mid) and "primary" or "ghost",
           }) then
-        App.openMod(ModIO.modsRoot() .. package.config:sub(1, 1) .. mid)
+        -- modDir knows mods opened from outside mods/ (or under another name).
+        App.openMod(ModIO.modDir(mid)
+          or (ModIO.modsRoot() .. package.config:sub(1, 1) .. mid))
       end
       cx = cx + bw + chipGap
       shown = shown + 1

@@ -98,6 +98,58 @@ function M.install(mod,configs,species,artwork)
   mod.hooks:wrap("editor.gen3.forms.encounters",function(proceed,...)
     local result=proceed(...);restoreEncounters();return result
   end)
+  -- A caught form: the Pokedex marks its family's Pokemon as well (the list
+  -- goes by the parent), and the new-entry page shows the form that was caught.
+  local Dex=require("src.core.game3.dex")
+  if not Dex._editorFormsRegister then
+    Dex._editorFormsRegister=true
+    local encounter,capture=Dex.registerEncounter,Dex.registerCapture
+    local function parentOf(species)
+      local sp=tonumber(species);local f=sp and families[sp]
+      if f and f.index and f.index~=sp then return f.index,sp end
+    end
+    Dex.registerEncounter=function(dex,species,session,...)
+      local parent,sp=parentOf(species)
+      if not (dex and parent) then return encounter(dex,species,session,...) end
+      encounter(dex,parent,session,...)
+      if not Dex.isSeen(dex,parent) then return true end
+      local was=Dex.isSeen(dex,sp);Dex.setSeen(dex,sp);return was
+    end
+    Dex.registerCapture=function(dex,species,session,personality,...)
+      local parent,sp=parentOf(species)
+      if not (dex and parent) then return capture(dex,species,session,personality,...) end
+      capture(dex,parent,session,personality,...)
+      if not Dex.isCaught(dex,parent) then return true end
+      local was=Dex.isCaught(dex,sp);Dex.setCaught(dex,sp);return was
+    end
+  end
+  local function caughtPage()
+    local okR,RseDex=pcall(require,"src.ui.game3.rse.pokedex")
+    if not okR or type(RseDex)~="table" or RseDex._editorFormsCaught or type(RseDex.showCaughtMon)~="function" then return end
+    RseDex._editorFormsCaught=true
+    local caught
+    local show,speciesOf=RseDex.showCaughtMon,RseDex.speciesOf
+    RseDex.showCaughtMon=function(species,opts)
+      local sp=tonumber(species);local f=sp and families[sp]
+      caught=(f and f.index~=sp) and {species=sp,nat=P.national(sp)} or nil
+      return show(species,opts)
+    end
+    RseDex.speciesOf=function(nat)
+      local s=RseDex.Host and RseDex.Host._s
+      if caught and s and s.caught and tonumber(nat)==caught.nat then return caught.species end
+      return speciesOf(nat)
+    end
+  end
+  mod.events:on("game.ready",function()
+    local family
+    local okPr,Profile=pcall(require,"src.core.game3.profile")
+    if okPr and type(Profile)=="table" and type(Profile.forSession)=="function" then
+      local GR=package.loaded["src.core.game3.runtime"]
+      local ok,pr=pcall(Profile.forSession,GR and GR.getSession and GR.getSession() or nil)
+      family=ok and type(pr)=="table" and pr.family or nil
+    end
+    if family=="rse" or (family==nil and package.loaded["src.ui.game3.rse.pokedex"]) then caughtPage() end
+  end)
   bridge(P,"keyName","editor.gen3.forms.key")
   mod.hooks:wrap("editor.gen3.forms.key",function(proceed,species)
     local rec=records[tonumber(species)];return rec and rec.id or proceed(species)

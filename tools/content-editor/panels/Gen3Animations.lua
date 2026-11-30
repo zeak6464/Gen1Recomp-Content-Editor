@@ -27,7 +27,9 @@ function Panel.draw(S,x,y,w,h,App)
     if id:match("^([^/]+)/")==S.g3AnimSection then ids[#ids+1]=id end
   end
   table.sort(ids,require("Gen3Labels").natural)
-  if S.g3AnimId and S.g3AnimId:match("^([^/]+)/")~=S.g3AnimSection then S.g3AnimId=ids[1] end
+  -- A selection kept from another project, or a reverted new script, has no data here.
+  local gone=S.g3AnimId and edits[S.g3AnimId]==nil and catalog[S.g3AnimId]==nil
+  if S.g3AnimId and (gone or S.g3AnimId:match("^([^/]+)/")~=S.g3AnimSection) then S.g3AnimId=ids[1] end
   S.g3AnimId=S.g3AnimId or (catalog["moves/1"] and "moves/1") or ids[1]
   local fx,fw=List.drawList(S,App,x,y,w,h,"Battle animations",ids,{selKey="g3AnimId",queryKey="g3AnimQuery",offsetKey="g3AnimOffset",label=function(id) return Panel.label(S,id) end,
     footerLabel="New script",onFooter=function() S.g3AnimCreating=true end})
@@ -49,6 +51,7 @@ function Panel.draw(S,x,y,w,h,App)
   local id=S.g3AnimId
   if not id then Kit.caption(fx,y,"Import FireRed, LeafGreen or Emerald to extract animations");return end
   local value=edits[id] or catalog[id]
+  if type(value)~="table" then Kit.caption(fx,y,"This animation has no data in this project. Pick another from the list.");return end
   if S._g3AnimValue~=value or S._g3AnimId~=id then
     if S._g3AnimId~=id then
       require("Gen3AnimPreview").stop(S)
@@ -76,7 +79,7 @@ function Panel.draw(S,x,y,w,h,App)
   local spec=id:match("^(tags)/") or id:match("^(animBgs)/")
   if not spec then
     local box=require("Gen3Decode").decode("return {value="..S._g3AnimDraft.value.."}",{allowArray=true})
-    if box then
+    if box and type(box.value)=="table" then
       if Kit.button(fx+274*s,y+57*s,120*s,28*s,"Play draft",{kind="primary"}) then
         require("Gen3ContentAdapter").prepare(S)
         local ok,err=require("Gen3AnimPreview").play(S,id,box.value)

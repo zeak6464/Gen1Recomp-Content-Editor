@@ -104,6 +104,8 @@ local TABS = {
     tip = "Items and bag effect templates" },
   { id = "pokemon",  label = "POKEMON",
     tip = "Species stats, sprites, icons, learnsets" },
+  { id = "pokedex",  label = "POKEDEX",
+    tip = "Pokedex lists: the National order and a dex for each region" },
   { id = "breeding", label = "BREEDING",
     tip = "Egg groups, egg steps, egg moves and Day-Care settings" },
   { id = "moves",    label = "MOVES",
@@ -134,15 +136,15 @@ end
 local function activeTabs()
   if require("Generation").num(S)==1 then
     local result={}
-    for _,tab in ipairs(TABS) do if tab.id~="breeding" and tab.id~="maps3d" then result[#result+1]=tab end end
+    for _,tab in ipairs(TABS) do if tab.id~="breeding" and tab.id~="maps3d" and tab.id~="pokedex" then result[#result+1]=tab end end
     return result
   end
   if not require("Generation").isGen3(S) then
     local result={}
-    for _,tab in ipairs(TABS) do if tab.id~="maps3d" then result[#result+1]=tab end end
+    for _,tab in ipairs(TABS) do if tab.id~="maps3d" and tab.id~="pokedex" then result[#result+1]=tab end end
     return result
   end
-  local extra={maps3d=true,trades=true,effects=true,rules=true,ai=true,breeding=true,shops=true,types=true,project=true,manifest=true,cart=true,code=true,patches=true,guides=true,player=true,ui=true,anims=true,audio=true,gfx=true}
+  local extra={maps3d=true,trades=true,effects=true,rules=true,ai=true,breeding=true,shops=true,types=true,project=true,manifest=true,cart=true,code=true,patches=true,guides=true,player=true,ui=true,anims=true,audio=true,gfx=true,pokedex=true}
   local result={}
   for _,tab in ipairs(TABS) do if extra[tab.id] or require("Gen3").tabs[tab.id] then result[#result+1]=tab end end
   return result
@@ -161,6 +163,7 @@ local PANELS = {
   patches = require("GamePatches"),
   guides = require("GuidesPanel"),
   pokemon = Pokemon,
+  pokedex = require("Gen3PokedexPanel"),
   breeding = Breeding,
   items = Items,
   moves = Moves,
@@ -1022,9 +1025,10 @@ function App.validateMod()
     say(ok and ("Validate OK — "..S.project.id) or "Validate failed — see log on Project tab")
     return ok
   end
-  if S.dirty then
-    if not App.save() then return false end
-  end
+  -- Always save: Save recompiles Map Builder maps, so an unchanged project can
+  -- still have an out-of-date main.lua (for example after an editor update).
+  -- Validate checks what export would ship, as Gen 3 and export already do.
+  if not App.save() then return false end
   local id = S.project.id
   local sep = package.config:sub(1, 1)
   local root = ModIO.repoRoot()
@@ -2049,7 +2053,7 @@ function App.draw()
   RegList.clearNav(S)
   local panel = PANELS[S.tab]
   if require("Generation").isGen3(S) and S.tab ~= "project" and S.tab ~= "manifest"
-      and S.tab ~= "code" and S.tab ~= "cart" and S.tab ~= "patches" and S.tab ~= "guides" then
+      and S.tab ~= "code" and S.tab ~= "cart" and S.tab ~= "patches" and S.tab ~= "guides" and S.tab ~= "pokedex" then
     panel = (S.tab == "pokemon" or S.tab == "items" or S.tab == "moves" or S.tab == "trainers" or S.tab == "encounters" or S.tab == "dialog" or S.tab == "shops" or S.tab == "types" or S.tab == "breeding" or S.tab == "rules" or S.tab == "ai" or S.tab == "effects" or S.tab == "trades") and PANELS[S.tab]
       or S.tab == "events" and require("Gen3Events")
       or (S.tab == "maps" or S.tab == "maps3d") and MapsWorkspace

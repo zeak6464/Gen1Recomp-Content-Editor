@@ -287,6 +287,9 @@ function Gen3.emit(project, encode)
   require("Gen3Ferry").emit(project, encode, out)
   -- New Pokemon evolve from the start (no National Pokedex needed).
   require("Gen3NewPokemon").emit(project, encode, out)
+  -- POKEDEX tab: the National order and the regional dexes (Gen3Pokedex).
+  -- After Gen3NewPokemon, so its National rule is the one the screens ask.
+  require("Gen3Pokedex").emit(project, encode, out)
   require("Gen3EvolutionItems").emit(project, encode, out)
   -- Emerald: evolve by Cool, Beauty, Cute, Clever or Tough condition.
   require("Gen3ContestEvo").emit(project, contestEvos, encode, out)

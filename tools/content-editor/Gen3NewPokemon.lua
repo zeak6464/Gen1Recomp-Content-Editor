@@ -33,6 +33,20 @@ function M.compile(project)
     end
   end
   if not next(new) then return nil end
+  -- Forms (a family's rows after the first) share their parent's National
+  -- number. They never become "the" Pokemon for that number (the Pokedex
+  -- would show the form), and their Pokedex text is their parent's.
+  local forms = {}
+  for parent, family in pairs(project.gen3Forms or {}) do
+    local base = records[parent]
+    local baseIndex = type(base) == "table" and tonumber(base.index) or nil
+    for i, row in ipairs(type(family) == "table" and family.forms or {}) do
+      local rec = i > 1 and records[row.species]
+      if type(rec) == "table" and tonumber(rec.index) then
+        forms[tonumber(rec.index)] = baseIndex or parent
+      end
+    end
+  end
   local fixes, indices = {}, {}
   for id, rec in pairs(records) do
     for i, row in ipairs(type(rec) == "table" and rec.evolutions or {}) do
@@ -44,7 +58,7 @@ function M.compile(project)
     end
     if fixes[id] and byId[id] then indices[id] = byId[id] end
   end
-  return { new = new, fixes = fixes, indices = indices, entries = entries, national = national }
+  return { new = new, fixes = fixes, indices = indices, entries = entries, national = national, forms = forms }
 end
 
 function M.emit(project, encode, out)
@@ -55,6 +69,21 @@ function M.emit(project, encode, out)
   -- them keep their target (Gen3NewPokemon.lua).
   local dexInstalled=false
   local nationalInstalled=false
+  local Pokemon0=package.loaded["src.core.game3.pokemon"]
+  local function parentIndex(p)
+    if type(p)=="number" then return p end
+    local P=Pokemon0 or package.loaded["src.core.game3.pokemon"]
+    return P and P.speciesFromName and tonumber(P.speciesFromName(p)) or nil
+  end
+  -- A form with no Pokedex text of its own reads its parent's.
+  local function formText(entries)
+    for species,parent in pairs(newPokemon.forms or {}) do
+      local own,from=entries[species],entries[parentIndex(parent) or -1]
+      if type(own)=="table" and type(from)=="table" and (own.description or "")=="" then
+        own.description=from.description;own.description2=from.description2
+      end
+    end
+  end
   mod.events:on("game.ready",function()
     -- The catch screen reads a separate species-keyed Pokédex pack, not
     -- Pokemon._dex (which the content registry updates by national number).
@@ -65,6 +94,7 @@ function M.emit(project, encode, out)
       DexData.init=function(...)
         local result=init(...)
         for species,entry in pairs(newPokemon.entries) do DexData._entries[species]=entry end
+        formText(DexData._entries)
         return result
       end
     end
@@ -76,6 +106,7 @@ function M.emit(project, encode, out)
         local pack=read(path,...)
         if path=="pokemon/pokedex/entries.lua" and type(pack)=="table" then
           for species,entry in pairs(newPokemon.entries) do pack[species]=entry end
+          formText(pack)
         end
         return pack
       end
@@ -97,11 +128,15 @@ function M.emit(project, encode, out)
       local pack=Pokemon._national
       if not pack then return end
       pack.toNational=pack.toNational or {};pack.toSpecies=pack.toSpecies or {}
+      local forms=newPokemon.forms or {}
       for species,nat in pairs(newPokemon.national) do
         pack.toNational[species]=nat
-        -- Forms keep their parent's reverse mapping.
+        -- Forms keep their parent's reverse mapping. Kanto and Johto numbers
+        -- (1-251) are their own species without an entry in the pack.
         local old=pack.toSpecies[nat]
-        if not old or old==0 or (nat>386 and (not newPokemon.new[old] or species<old)) then
+        if old and forms[old] then pack.toSpecies[nat]=nil;old=nil end
+        if not old and nat<=251 then old=nat end
+        if not forms[species] and (not old or old==0 or (nat>386 and (not newPokemon.new[old] or species<old))) then
           pack.toSpecies[nat]=species
         end
       end

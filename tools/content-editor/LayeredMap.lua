@@ -2396,6 +2396,42 @@ local function runtimeSharedTileset(mapSource)
   return tilesetId or mapSource.baseTileset
 end
 
+-- A map painted from one game tileset still needs that tileset's sheet in
+-- game. Its path points into the player's imported cache, which a mod must
+-- not ship (modkit MK301). The transform copies the player's own sheet into
+-- save/mod-derived at install instead, tile for tile, colors untouched.
+local function sharedSheetCopy(context, src)
+  local generatedPrefix = "assets/generated/"
+  local relative = src.image:sub(#generatedPrefix + 1)
+  local width, height = tonumber(src.imageWidth), tonumber(src.imageHeight)
+  if not (width and height) then
+    local ok, data = pcall(readImageData, context.S, src.image)
+    if not (ok and data) then return nil end
+    width, height = data:getDimensions()
+  end
+  local columns, rows = math.floor(width / 8), math.floor(height / 8)
+  if columns < 1 or rows < 1 then return nil end
+  local out = "mapbuilder/shared/"
+    .. safeFilename((relative:gsub("%.png$", ""))) .. ".png"
+  if not context.outputs[out] then
+    local placements = {}
+    for tile = 0, columns * rows - 1 do
+      placements[#placements + 1] = {
+        x = (tile % columns) * 8,
+        y = math.floor(tile / columns) * 8,
+        layers = { { base = relative, tile = tile, columns = columns } },
+      }
+    end
+    context.bases[relative] = true
+    -- No palette snap: Gen 1/2 palettes are applied in game from the grays.
+    context.outputs[out] = {
+      path = out, width = columns * 8, height = rows * 8,
+      placements = placements,
+    }
+  end
+  return derivedAssetPath(context.project, out, context.S)
+end
+
 local function compileRuntimeShared(context, mapId, mapSource, warpRecords,
     activeWarpCells, sharedId)
   local project, S = context.project, context.S
@@ -2404,6 +2440,11 @@ local function compileRuntimeShared(context, mapId, mapSource, warpRecords,
   if not (src and type(src.image) == "string" and src.image ~= ""
       and not atlasPath(src.image) and type(src.blocks) == "table") then
     return nil
+  end
+  local sheet = src.image
+  if sheet:sub(1, #"assets/generated/") == "assets/generated/" then
+    sheet = sharedSheetCopy(context, src)
+    if not sheet then return nil end
   end
   local width, height = mapSource.cellWidth, mapSource.cellHeight
   local gen2 = require("Generation").isGen2(S)
@@ -2536,7 +2577,7 @@ local function compileRuntimeShared(context, mapId, mapSource, warpRecords,
 
   local tileset = {
     id = tilesetId,
-    image = src.image,
+    image = sheet,
     imageWidth = src.imageWidth,
     imageHeight = src.imageHeight,
     tilesPerRow = src.tilesPerRow or 16,
