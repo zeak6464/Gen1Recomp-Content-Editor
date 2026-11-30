@@ -581,7 +581,7 @@ function ModIO.save(modDir, project, version)
       end
       if gen3Wrapper then manifest.entry = "editor_entry.lua" end
       if require("LegacyEvolutionItems").used(project) or require("CameraLock").used(project) or (require("Generation").isGen3({version=project.game}) and
-          (next(project.gen3Borders or {}) or next(project.gen3Terrain or {}) or next((project.gen3 or {}).maps or {}) or next(project.gen3MapLayouts or {}) or require("Gen3Native").used(project) or require("Gen3Void").used(project) or require("Gen3Link").used(project) or require("Gen3Regions").used(project) or require("Gen3ForeignMusic").used(project) or require("Gen3ContestEvo").enabled(project))) then
+          (next(project.gen3Borders or {}) or next(project.gen3Terrain or {}) or next((project.gen3 or {}).maps or {}) or next(project.gen3MapLayouts or {}) or require("Gen3Native").used(project) or require("Gen3Void").used(project) or require("Gen3Link").used(project) or require("Gen3Regions").used(project) or require("Gen3Pokedex").used(project) or require("Gen3ForeignMusic").used(project) or require("Gen3ContestEvo").enabled(project))) then
         manifest.permissions=manifest.permissions or {}
         local present=false
         for _,permission in ipairs(manifest.permissions) do if permission=="engine_internals" then present=true end end
@@ -822,9 +822,22 @@ function ModIO.listMods()
       out[#out + 1] = line
     end
   end
-  for id in pairs(externalMods) do
+  -- Opened mods are remembered by manifest id. When that id differs from the
+  -- folder name (folder GEN_3_Demake_Maps, id Hoenn_Maps) the folder is already
+  -- listed; adding the id too gave a second chip that opened an empty project.
+  local function samePath(a, b)
+    a = tostring(a or ""):gsub("\\", "/"):gsub("/+$", "")
+    b = tostring(b or ""):gsub("\\", "/"):gsub("/+$", "")
+    if sep == "\\" then a, b = a:lower(), b:lower() end
+    return a == b
+  end
+  for id, path in pairs(externalMods) do
     local found = false
-    for _, existing in ipairs(out) do if existing == id then found = true end end
+    for _, existing in ipairs(out) do
+      if existing == id or samePath(join(root, existing), path) then
+        found = true
+      end
+    end
     if not found then out[#out+1] = id end
   end
   table.sort(out)

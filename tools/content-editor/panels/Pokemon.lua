@@ -723,22 +723,32 @@ local function drawBasics(S, mon, mutate, App, formX, fy, formW, labelW, fh, s)
     if Generation.isGen3(S) and not mon._isNew then
       Kit.text("small",mon.id,fx,fy_+6*s,PAL.muted);return
     end
-    local v = field(S, App, "pk_id", fx, fy_, fw, fh_, mon.id, "SPECIES_ID")
-    if v ~= mon.id and v:match("^[%w_]+$")
-       and not S.project.pokemon[v]
-       and not (S.data.pokemon and S.data.pokemon[v]) then
-      mon = mutate()
-      local old = mon.id
-      S.project.pokemon[old] = nil
-      mon.id = v
-      S.project.pokemon[v] = mon
-      S.pokemonId = v
-      if S.project.pokedex and S.project.pokedex[old] then
-        S.project.pokedex[v] = S.project.pokedex[old]
-        S.project.pokedex[old] = nil
-        S.project.pokedex[v].id = v
+    -- The new ID is applied when typing is finished (Enter or clicking away),
+    -- with every reference to the old one (SpeciesRename); Esc keeps the old ID.
+    local Rename = require("SpeciesRename")
+    local draft = S._pkIdDraft
+    if draft and draft.id ~= mon.id then draft = nil; S._pkIdDraft = nil end
+    local typed = Kit.textfield("pk_id", fx, fy_, fw, fh_, draft and draft.text or mon.id, "SPECIES_ID",
+      "Letters, numbers and _. Applied when you press Enter or click away")
+    if typed ~= (draft and draft.text or mon.id) then
+      S._pkIdDraft = { id = mon.id, text = typed }
+      draft = S._pkIdDraft
+    end
+    if draft and Kit.focus ~= "pk_id" then
+      S._pkIdDraft = nil
+      local cancelled = love and love.keyboard and love.keyboard.isDown and love.keyboard.isDown("escape")
+      if not cancelled and Rename.clean(draft.text) ~= mon.id then
+        local old = mon.id
+        mon = mutate()
+        local ok, why = Rename.rename(S, old, draft.text)
+        if ok then
+          mon = S.project.pokemon[S.pokemonId] or mon
+          S.status = old .. " is now " .. mon.id
+          App.markDirty()
+        elseif why then
+          S.status = why
+        end
       end
-      App.markDirty()
     end
   end)
   row("Name", function(fx, fy_, fw, fh_)

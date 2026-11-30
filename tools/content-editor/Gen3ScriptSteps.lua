@@ -7,6 +7,7 @@ local Commands=require("Gen3EventCommands")
 local Actions=require("Gen3EventActions")
 function M.draw(S,key,steps,templates,x,y,w,h,changed,context)
   local s=Kit.scale
+  if type(steps)~="table" then Kit.caption(x,y,"Nothing to edit here.");return end
   S._g3StepSelection=S._g3StepSelection or {}
   local nativeKey="g3NativeCommands/"..key
   local lw=math.min(370*s,w*.43)

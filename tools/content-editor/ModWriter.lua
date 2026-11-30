@@ -545,6 +545,10 @@ local function rewriteModPaths(lit)
     end
     return 'mod.path .. "/' .. rel .. '"'
   end
+  -- Some records hold "mods/<editor folder>/assets/...". That only resolves
+  -- when the mod is installed under the same folder name; ship it relative.
+  lit = lit:gsub('"mods/[^/"]+/(assets/[^"]+)"', '"%1"')
+  lit = lit:gsub('"mods/[^/"]+/(tilesets/[^"]+)"', '"%1"')
   -- Rewrite nested path arrays too (for example animatedTiles.images).
   lit = lit:gsub('"(assets/[^"]+)"', rewrite)
   lit = lit:gsub('"(tilesets/[^"]+)"', rewrite)
