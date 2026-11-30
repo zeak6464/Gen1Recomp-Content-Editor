@@ -13,6 +13,34 @@ function Panel.label(S,id)
   end end
   return index==0 and "No move (0)" or id
 end
+-- Opens one animation from another panel (a move's "Edit animation").
+-- A move with no animation of its own is kept selected so it can be given one.
+function Panel.open(S,id)
+  S.tab="anims";S.g3AnimSection=id:match("^([^/]+)/")
+  S.g3AnimId,S.g3AnimWanted,S.g3AnimScrollTo=id,id,id
+  S.g3AnimQuery="";S.g3AnimCreating=false;S._g3AnimId=nil
+end
+function Panel.has(S,id)
+  return type(((S.project or {}).gen3Animations or {})[id] or R.animations(S.data)[id])=="table"
+end
+local function giveOne(S,id,catalog,edits,App,fx,y,fw)
+  local s=Kit.scale
+  Kit.caption(fx,y,Panel.label(S,id))
+  Kit.caption(fx,y+25*s,"This move has no animation of its own yet, so in game it plays a plain hit.")
+  local ids,labels={}, {}
+  for _,other in ipairs(List.mergeIds(edits,catalog)) do
+    if other:match("^moves/") and other~=id and type(edits[other] or catalog[other])=="table" then ids[#ids+1]=other;labels[other]=Panel.label(S,other) end
+  end
+  table.sort(ids,require("Gen3Labels").natural)
+  local function set(value)
+    S.project.gen3Animations=S.project.gen3Animations or {};S.project.gen3Animations[id]=value
+    S._g3AnimValue=nil;App.markDirty()
+  end
+  require("ChoicePicker").field(S,{x=fx,y=y+60*s,w=math.min(320*s,fw),h=28*s,ids=ids,labels=labels,current="",
+    emptyLabel="Copy another move's animation...",title="COPY WHICH MOVE'S ANIMATION?",
+    onPick=function(other) set(require("src.mods.Merge").deepCopy(edits[other] or catalog[other]));S.status="Copied "..labels[other] end})
+  if Kit.button(fx,y+96*s,180*s,28*s,"Start blank",{}) then set({{op="end"}}) end
+end
 function Panel.draw(S,x,y,w,h,App)
   if not S.project then Kit.caption(x,y,"Open a Gen 3 project first");return end
   local s=Kit.scale
@@ -28,9 +56,13 @@ function Panel.draw(S,x,y,w,h,App)
   end
   table.sort(ids,require("Gen3Labels").natural)
   -- A selection kept from another project, or a reverted new script, has no data here.
-  local gone=S.g3AnimId and edits[S.g3AnimId]==nil and catalog[S.g3AnimId]==nil
+  local gone=S.g3AnimId and edits[S.g3AnimId]==nil and catalog[S.g3AnimId]==nil and S.g3AnimId~=S.g3AnimWanted
   if S.g3AnimId and (gone or S.g3AnimId:match("^([^/]+)/")~=S.g3AnimSection) then S.g3AnimId=ids[1] end
   S.g3AnimId=S.g3AnimId or (catalog["moves/1"] and "moves/1") or ids[1]
+  if S.g3AnimScrollTo then
+    for i,other in ipairs(ids) do if other==S.g3AnimScrollTo then S.g3AnimOffset=math.max(0,i-3);break end end
+    S.g3AnimScrollTo=nil
+  end
   local fx,fw=List.drawList(S,App,x,y,w,h,"Battle animations",ids,{selKey="g3AnimId",queryKey="g3AnimQuery",offsetKey="g3AnimOffset",label=function(id) return Panel.label(S,id) end,
     footerLabel="New script",onFooter=function() S.g3AnimCreating=true end})
   if S.g3AnimCreating then
@@ -51,6 +83,7 @@ function Panel.draw(S,x,y,w,h,App)
   local id=S.g3AnimId
   if not id then Kit.caption(fx,y,"Import FireRed, LeafGreen or Emerald to extract animations");return end
   local value=edits[id] or catalog[id]
+  if value==nil and id==S.g3AnimWanted and id:match("^moves/") then giveOne(S,id,catalog,edits,App,fx,y,fw);return end
   if type(value)~="table" then Kit.caption(fx,y,"This animation has no data in this project. Pick another from the list.");return end
   if S._g3AnimValue~=value or S._g3AnimId~=id then
     if S._g3AnimId~=id then

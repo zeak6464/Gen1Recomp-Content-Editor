@@ -30,6 +30,22 @@ run("species: one entry per National number, forms and eggs left out", function(
   assert(#rows == 387 and rows[1].id == "MON1" and rows[387].id == "NEWMON")
 end)
 
+run("a Pokemon with forms stays; its forms are left out; missing ones go back in order", function()
+  local S = fresh()
+  S.project.gen3Forms.MON25 = { forms = { { species = "MON25" }, { species = "PIKA_WINTER" } } }
+  S.project.pokemon.PIKA_WINTER = { index = 442, dex = 25, name = "Pikachu" }
+  local ids = {}
+  for _, row in ipairs(Dex.species(S)) do ids[row.id] = true end
+  assert(ids.MON25 and ids.MON3 and not ids.PIKA_WINTER and not ids.MEGA)
+  local list = { "MON1", "MON2", "MON26", "MON300" }
+  assert(Dex.addMissing(S, list) == 383)
+  assert(list[1] == "MON1" and list[25] == "MON25" and list[26] == "MON26" and #list == 387)
+  -- defaults made by the last version (with Pikachu missing) are made again
+  local O = fresh()
+  O.project.gen3Pokedex = { seeded = 2, pristine = true, enabled = false, national = { "MON1" }, dexes = {} }
+  assert(Dex.seed(O) and #O.project.gen3Pokedex.national == 387)
+end)
+
 run("lists: fill, range, insert, move, remove", function()
   local S = fresh()
   local p = Dex.ensure(S.project)

@@ -329,7 +329,14 @@ function M.moves(S,move,mutate,App,x,y,w,fh,s)
   end
   F.choice(S,"category","Category",{"physical","special","status"})
   F.row("Battle animation",function(xx,yy,ww)
-    if Kit.button(xx,yy,ww,fh,"Edit animation",{}) then S.tab="anims";S.g3AnimId="moves/"..tostring(move.index);S._g3AnimId=nil end
+    local index=tonumber(move.index)
+    local Anim=require("Gen3Animations")
+    local id=index and "moves/"..index
+    local has=id and Anim.has(S,id)
+    local bw=math.min(170*s,ww*.45)
+    local note=not id and "Save the move first" or has and Anim.label(S,id) or "None yet: plays a plain hit"
+    Kit.text("micro",Kit.ellipsize("micro",note,ww-bw-8*s),xx,yy+8*s,PAL.muted)
+    if Kit.button(xx+ww-bw,yy,bw,fh,has and "Edit animation" or "Give it one",{enabled=id~=nil}) and id then Anim.open(S,id) end
   end)
   return F.finish()
 end

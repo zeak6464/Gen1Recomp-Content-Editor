@@ -238,8 +238,8 @@ function M.draw(S, x, y, w, h, App)
   if #missing > 0 then
     if K.button(notes, fy - 4 * s, 200 * s, 26 * s, "Add the " .. #missing .. " not on it", { kind = "ghost", font = "micro",
         tooltip = "Pokemon of the project that have no National number yet" }) then
-      for _, mid in ipairs(missing) do list[#list + 1] = mid end
-      dirty(#missing .. " Pokemon added")
+      local n = Dex.addMissing(S, list)
+      dirty(n .. " Pokemon added in National order")
     end
     notes = notes + 210 * s
   end

@@ -89,8 +89,9 @@ function M.species(S)
   add(S.project and S.project.pokemon)
   local forms = {}
   for _, family in pairs((S.project and S.project.gen3Forms) or {}) do
-    for _, row in ipairs(type(family) == "table" and family.forms or {}) do
-      if row.species then forms[row.species] = true end
+    -- (the first row is the Pokemon itself: it stays)
+    for i, row in ipairs(type(family) == "table" and family.forms or {}) do
+      if i > 1 and row.species then forms[row.species] = true end
     end
   end
   local rows = {}
@@ -269,6 +270,30 @@ function M.fill(S, list, what)
   return 0
 end
 
+--- Put the Pokemon the National list is missing in at their place in the
+-- game's National order (after the last one with a lower number). Returns how
+-- many went in.
+function M.addMissing(S, list)
+  local rows = M.species(S)
+  local natOf, on = {}, {}
+  for _, row in ipairs(rows) do natOf[row.id] = row.nat end
+  for _, id in ipairs(list) do on[id] = true end
+  local added = 0
+  for _, row in ipairs(rows) do
+    if not on[row.id] then
+      local at = #list + 1
+      for i, id in ipairs(list) do
+        local n = natOf[id]
+        if n and n > row.nat then at = i; break end
+      end
+      table.insert(list, at, row.id)
+      on[row.id] = true
+      added = added + 1
+    end
+  end
+  return added
+end
+
 --- Pokemon the project has that the National list does not.
 function M.missing(S)
   local p = M.get(S.project)
@@ -376,7 +401,7 @@ function M.setName(S, id, name)
   return true
 end
 
-M.SEED = 2
+M.SEED = 3
 
 --- The first time the tab is opened on a project: the game's own dexes, ready
 -- to edit. National = every Pokemon in the game's order; the game's regional
