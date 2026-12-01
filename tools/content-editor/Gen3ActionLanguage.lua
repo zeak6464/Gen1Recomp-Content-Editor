@@ -206,8 +206,14 @@ local specialHelpText={
   EnterColosseumPlayerSpot="Wait for the other players, then start a Colosseum battle. The current game skips this action; settings are saved but multiplayer battles are not supported yet.",
 }
 -- Gen3Clock: added to the game by the mod, not the ROM.
-local modSpecials={[0xE100]="Read the clock (day, date and time)"}
+local modSpecials={[0xE100]="Read the clock (day, date and time)",
+  -- Gen3Pokedex (POKEDEX tab > Rules / Rewards)
+  [0xE120]="Rate the Pokédex",[0xE121]="Hand out Pokédex rewards",[0xE122]="Show the Pokédex diploma",[0xE123]="Count the Pokédex"}
 local modSpecialHelp={
+  [0xE120]="Rates the Pokédex the way POKEDEX > Rules says (the dex of the region the player is in, unless another is chosen), with that dex's own lines or the game's. Afterwards {STR_VAR_1} is the dex name, 0x8005 seen, 0x8006 caught, 0x8007 how many are needed, and the result is 1 when the dex is finished.",
+  [0xE121]="Gives every Pokédex reward (POKEDEX > Rewards) the player has reached and not been given yet, from every dex they have. The result is how many were given; 0 means nothing was due and nothing is said, so the character can say their own line.",
+  [0xE122]="Shows the diploma for a finished dex: the National one when that is finished, else the rated one. The result is 0 (and nothing is shown) when neither is finished.",
+  [0xE123]="Counts the rated Pokédex without saying anything: {STR_VAR_1} the dex name, 0x8005 seen, 0x8006 caught, 0x8007 how many are needed; the result is 1 when it is finished.",
   [0xE100]="Reads the real time clock. Dialogue after it can say {STR_VAR_1} (the day, e.g. Tuesday), {STR_VAR_2} (the date, e.g. 29 September) and {STR_VAR_3} (the time, e.g. 10:42 PM). It also saves numbers to check: 0x8004 the day (0 Sunday to 6 Saturday), 0x8005 the hour (0-23), 0x8006 the minute, 0x8007 the part of the day (0 morning, 1 day, 2 night).",
 }
 local function activeGame() return require("src.core.game3.profile").resolveId() end

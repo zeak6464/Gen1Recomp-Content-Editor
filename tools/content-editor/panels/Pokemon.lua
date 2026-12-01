@@ -2091,7 +2091,11 @@ function Pokemon.draw(S, x, y, w, h, App)
   local sx = formX
   S.pokemonSection = S.pokemonSection or "basics"
   local sections=SECTIONS
-  if Generation.isGen3(S) then sections={};for _,v in ipairs(SECTIONS) do sections[#sections+1]=v end;sections[#sections+1]={id="forms",label="Forms"} end
+  if Generation.isGen3(S) then
+    -- (Gen 3's dex entry is edited on the POKEDEX tab, under Entries)
+    sections={};for _,v in ipairs(SECTIONS) do if v.id~="dex" then sections[#sections+1]=v end end;sections[#sections+1]={id="forms",label="Forms"}
+    if S.pokemonSection=="dex" then S.pokemonSection="basics" end
+  end
   for _, sec in ipairs(sections) do
     local on = S.pokemonSection == sec.id
     local bw = Kit.textWidth("micro", sec.label) + 18 * s
@@ -2101,6 +2105,12 @@ function Pokemon.draw(S, x, y, w, h, App)
     sx = sx + bw + 4 * s
   end
   if Generation.isGen3(S) and Kit.chip(sx,secY,90*s,26*s,"Positions",S.pokemonSection=="positions",PAL.green) then S.pokemonSection="positions" end
+  if Generation.isGen3(S) then
+    local dw=Kit.textWidth("micro","Dex entry")+30*s
+    if Kit.button(sx+94*s,secY,dw,26*s,"Dex entry",{kind="ghost",font="micro",tooltip="Edited on the POKEDEX tab, under Entries"}) then
+      S.tab="pokedex";S._tabBarNeedsReveal=true;S.g3DexPage="entries";S.g3DexId="national";S.g3EntrySp=S.pokemonId
+    end
+  end
 
   Kit.card(formX, listY, formW, listH, 12 * s)
   local footerH = 44 * s
@@ -2158,5 +2168,8 @@ function Pokemon.draw(S, x, y, w, h, App)
     App.markDirty()
   end
 end
+
+-- (the POKEDEX tab's Entries page edits the same records)
+Pokemon.resolveMon, Pokemon.ensureOwned = resolveMon, ensureOwned
 
 return Pokemon

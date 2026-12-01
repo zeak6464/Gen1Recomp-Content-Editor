@@ -134,7 +134,16 @@ function M.sync(S)
     end
   end
   note(p.national)
-  for _, d in ipairs(p.dexes or {}) do note(d.list) end
+  note(type(p.nationalRules) == "table" and p.nationalRules.skip or nil)
+  for _, d in ipairs(p.dexes or {}) do
+    note(d.list)
+    note(type(d.rules) == "table" and d.rules.skip or nil)
+  end
+  -- (the Forms page needs the numbers of every family's Pokemon)
+  for parent, family in pairs(S.project.gen3Forms or {}) do
+    note({ parent })
+    for _, row in ipairs(type(family) == "table" and family.forms or {}) do note({ row.species }) end
+  end
 end
 
 -- Lists -----------------------------------------------------------------------
@@ -432,6 +441,7 @@ function M.seed(S)
   local d = M.addDex(S, name, regionId)
   if d then M.fill(S, d.list, key) end
   M.addForRegions(S)
+  M.defaultRules(S)
   if p.enabled == nil then
     p.enabled = false
     p.pristine = true
@@ -448,6 +458,364 @@ function M.touched(project)
     p.enabled = nil
   end
 end
+
+-- Rules and rewards ----------------------------------------------------------
+--
+-- On each dex (`dex.rules`, the National one's in `nationalRules`):
+--   basis "caught" | "seen"      what counts towards finishing it
+--   skip { species ids }          not needed to finish (they still count)
+--   star                          finishing it earns a trainer card star
+--   bands { {at, text} }, bandsBy "count" | "percent", completeText
+--                                 the rating's own lines (none = the game's)
+--   diploma                       the diploma's own words (none = the game's)
+--   milestones { {key, at, unit "count" | "percent", by, item, itemIndex,
+--     qty, flag, text} }          rewards on the way
+-- And on the Pokedex: rateDex ("here", a dex id or "national"), rateGame
+-- (the game's own professor follows these rules), countsNational.
+
+M.SPECIALS = { rate = 0xE120, rewards = 0xE121, diploma = 0xE122, count = 0xE123 }
+M.PLACEHOLDERS = "{PLAYER} the player, {DEX} the dex, {SEEN} {CAUGHT} {TOTAL} {LEFT}"
+
+function M.rules(project, id)
+  local p = M.ensure(project)
+  local holder, key
+  if id == "national" then holder, key = p, "nationalRules"
+  else
+    holder, key = M.find(project, id), "rules"
+    if not holder then return nil end
+  end
+  if type(holder[key]) ~= "table" then holder[key] = {} end
+  local r = holder[key]
+  r.skip = type(r.skip) == "table" and r.skip or {}
+  r.bands = type(r.bands) == "table" and r.bands or {}
+  r.milestones = type(r.milestones) == "table" and r.milestones or {}
+  return r
+end
+
+--- Species ids for game National numbers.
+function M.idsFor(S, nats)
+  local want, out = {}, {}
+  for _, n in ipairs(nats) do want[n] = true end
+  for _, row in ipairs(M.species(S)) do
+    if want[row.nat] then out[#out + 1] = row.id end
+  end
+  return out
+end
+
+local function isFrlg(project)
+  local game = tostring(project and project.game or ""):lower()
+  return game:find("fire", 1, true) ~= nil or game:find("leaf", 1, true) ~= nil
+end
+
+--- The games' own rules, once per project: Kanto needs 150 (not Mew), Hoenn
+-- 200 (not Jirachi or Deoxys), National leaves out the ones FireRed's
+-- "has them all" leaves out; the game's regional dex earns a star, and on
+-- FireRed / LeafGreen the National one too.
+function M.defaultRules(S)
+  local p = M.ensure(S.project)
+  if p.rulesSeeded then return false end
+  if #M.species(S) == 0 then return false end
+  p.rulesSeeded = 1
+  local function apply(id, name)
+    local holder = id == "national" and p.nationalRules or (M.find(S.project, id) or {}).rules
+    if type(holder) == "table" then return end
+    local r = M.rules(S.project, id)
+    if not r then return end
+    local key = tostring(name or ""):lower()
+    if id == "national" then
+      r.skip = M.idsFor(S, { 151, 249, 250, 251, 385, 386 })
+      r.star = isFrlg(S.project)
+    elseif key == "kanto" then
+      r.skip = M.idsFor(S, { 151 })
+      r.star = isFrlg(S.project)
+    elseif key == "hoenn" then
+      r.skip = M.idsFor(S, { 385, 386 })
+      r.star = not isFrlg(S.project)
+    end
+  end
+  apply("national")
+  for _, d in ipairs(p.dexes) do apply(d.id, d.name) end
+  return true
+end
+
+local function nextKey(p)
+  p.nextKey = (tonumber(p.nextKey) or 0) + 1
+  return p.nextKey
+end
+
+function M.addMilestone(S, id)
+  local r = M.rules(S.project, id)
+  if not r then return nil end
+  local last = r.milestones[#r.milestones]
+  local m = { key = nextKey(M.ensure(S.project)), at = last and (tonumber(last.at) or 0) + 10 or 10,
+    unit = last and last.unit or "count", qty = 1 }
+  r.milestones[#r.milestones + 1] = m
+  return m
+end
+
+function M.addBand(S, id)
+  local r = M.rules(S.project, id)
+  if not r then return nil end
+  local last = r.bands[#r.bands]
+  local band = { at = last and (tonumber(last.at) or 0) + 10 or 0, text = "" }
+  r.bands[#r.bands + 1] = band
+  return band
+end
+
+--- Keep the item numbers of rewards (the export has only the project to go on).
+function M.syncItems(S)
+  local p = M.get(S.project)
+  if not p then return end
+  local ItemPicker = require("ItemPicker")
+  local function each(r)
+    for _, m in ipairs(type(r) == "table" and r.milestones or {}) do
+      if m.item then m.itemIndex = ItemPicker.indexForId(S, m.item) or m.itemIndex end
+    end
+  end
+  each(p.nationalRules)
+  for _, d in ipairs(p.dexes or {}) do each(d.rules) end
+end
+
+-- Looks ------------------------------------------------------------------------
+--
+-- `p.look` is the default for every dex; `dex.look` (`p.nationalLook`) only
+-- holds what that dex changes. A look:
+--   tint "#RRGGBB", tintAmount 0-100     colour the screens' art
+--   swaps { {from "#RRGGBB", to} }        swap exact colours of the art (max 8)
+--   art { [piece] = "assets/pokedex/..png" } the mod's own pictures
+--   words { [key] = text }                own wording
+--   numbers "dex" | "national", digits 3 | 4, listBall, listTypes,
+--   entrySize, entryFootprint (false = hidden)
+
+M.ART = {
+  { key = "frlg_contents", label = "FR/LG contents and list page", size = "240 x 160" },
+  { key = "frlg_entry", label = "FR/LG entry card", size = "240 x 160" },
+  { key = "frlg_area", label = "FR/LG area and size card", size = "240 x 160" },
+  { key = "rse_list_back", label = "R/S/E list page, behind the list", size = "256 x 256 (240 x 160 shows)" },
+  { key = "rse_list_frame", label = "R/S/E list page, frame over the list", size = "256 x 256, see-through where the list shows" },
+  { key = "rse_entry", label = "R/S/E entry page", size = "256 x 256 (240 x 160 shows)" },
+}
+M.WORDS = {
+  { key = "listTitle", label = "List title", games = "FR/LG", hint = "POKeMON LIST" },
+  { key = "contentsTitle", label = "Contents page title", games = "FR/LG", hint = "TABLE OF CONTENTS" },
+  { key = "seen", label = "'Seen'", games = "FR/LG", hint = "SEEN" },
+  { key = "owned", label = "'Owned'", games = "FR/LG", hint = "OWNED" },
+  { key = "unseen", label = "Name of an unseen Pokemon", games = "all", hint = "-----" },
+  { key = "category", label = "Category word", games = "FR/LG, Emerald", hint = "POKeMON" },
+  { key = "unseenCategory", label = "Category of an unseen one", games = "Emerald", hint = "????? POKeMON" },
+}
+M.TOGGLES = {
+  { key = "numbers", label = "Numbers shown", values = { "dex", "national" }, labels = { dex = "The dex's own", national = "National" } },
+  { key = "digits", label = "Number digits", values = { 3, 4 }, labels = { [3] = "3 (001)", [4] = "4 (0001)" } },
+  { key = "listBall", label = "Caught ball on the list", values = { true, false }, labels = { [true] = "Shown", [false] = "Hidden" } },
+  { key = "listTypes", label = "Types (FR/LG)", games = "FR/LG", values = { true, false }, labels = { [true] = "Shown", [false] = "Hidden" } },
+  { key = "entrySize", label = "Height and weight", values = { true, false }, labels = { [true] = "Shown", [false] = "Hidden" } },
+  { key = "entryFootprint", label = "Footprint", values = { true, false }, labels = { [true] = "Shown", [false] = "Hidden" } },
+}
+M.TOGGLE_DEFAULTS = { numbers = "dex", digits = 3, listBall = true, listTypes = true, entrySize = true, entryFootprint = true }
+
+-- Which game's Pokedex screens the dex uses ---------------------------------
+--
+-- A FireRed / LeafGreen game normally has FR/LG's Pokedex screens and an
+-- Emerald one Emerald's. With the other game's region loaded (GAME PATCHES >
+-- Emerald Maps / FireRed Maps) the other game's screens can be used
+-- instead, drawn from that game's own files on the player's machine.
+-- gen3Pokedex.style = "frlg" | "rse" (nil: the game's own).
+
+--- "frlg" or "rse": the screens of the project's own game.
+function M.hostFamily(project)
+  local g = tostring((project or {}).game or (project or {}).version or ""):lower()
+  if g == "emerald" or g == "ruby" or g == "sapphire" then return "rse" end
+  return "frlg"
+end
+
+--- Is the other game's region loaded (so its screens can be used)?
+function M.otherLoaded(project)
+  local ok, Link = pcall(require, "Gen3Link")
+  return ok and type(Link) == "table" and Link.enabled(project) == true
+end
+
+--- The screens the dex uses: "frlg" or "rse".
+function M.family(project)
+  local host = M.hostFamily(project)
+  local p = M.get(project)
+  local want = p and p.style
+  if (want == "frlg" or want == "rse") and want ~= host and M.otherLoaded(project) then return want end
+  return host
+end
+
+function M.setStyle(project, family)
+  local p = M.ensure(project)
+  p.style = (family ~= M.hostFamily(project)) and family or nil
+end
+
+--- Is a look / page option for these screens? Options are tagged by the
+-- family they belong to; untagged ones are for both.
+M.ART_FAMILY = { frlg_contents = "frlg", frlg_entry = "frlg", frlg_area = "frlg",
+  rse_list_back = "rse", rse_list_frame = "rse", rse_entry = "rse" }
+function M.forFamily(family, games)
+  games = tostring(games or "all")
+  if games == "all" then return true end
+  if family == "frlg" then return games:find("FR/LG", 1, true) ~= nil end
+  return games:find("Emerald", 1, true) ~= nil or games:find("R/S/E", 1, true) ~= nil
+end
+
+--- The look being edited: "default" (every dex), "national" or a dex id.
+function M.look(project, scope)
+  local p = M.ensure(project)
+  local holder, key
+  if scope == "default" then holder, key = p, "look"
+  elseif scope == "national" then holder, key = p, "nationalLook"
+  else
+    holder, key = M.find(project, scope), "look"
+    if not holder then return nil end
+  end
+  if type(holder[key]) ~= "table" then holder[key] = {} end
+  local lk = holder[key]
+  lk.art = type(lk.art) == "table" and lk.art or {}
+  lk.words = type(lk.words) == "table" and lk.words or {}
+  return lk
+end
+
+function M.hex(text)
+  local h = tostring(text or ""):match("^%s*#?(%x%x%x%x%x%x)%s*$")
+  if not h then return nil end
+  return { tonumber(h:sub(1, 2), 16), tonumber(h:sub(3, 4), 16), tonumber(h:sub(5, 6), 16) }
+end
+
+--- Copy a PNG the modder picked into the mod (assets/pokedex/).
+function M.importArt(S, scope, piece, picked)
+  local IO = require("ModIO")
+  local bytes, err = IO.readText(picked)
+  if not bytes then return nil, err end
+  local ok = pcall(function() return love.image.newImageData(love.filesystem.newFileData(bytes, "art.png")) end)
+  if not ok then return nil, "That isn't a PNG picture" end
+  assert(IO.ensureDirectory(S.path .. "/assets/pokedex"))
+  local name = (tostring(scope) .. "_" .. tostring(piece)):gsub("[^%w_-]", "_")
+  local rel = IO.uniqueAssetPath(S.path, "assets/pokedex/" .. name .. ".png")
+  local saved, why = IO.writeText(S.path .. "/" .. rel, bytes)
+  if not saved then return nil, why end
+  local lk = M.look(S.project, scope)
+  lk.art[piece] = rel
+  return rel
+end
+
+local function compileLook(lk)
+  if type(lk) ~= "table" then return nil end
+  local out = { words = {}, art = {}, swaps = {} }
+  out.tint = M.hex(lk.tint)
+  out.tintAmount = tonumber(lk.tintAmount)
+  for _, sw in ipairs(type(lk.swaps) == "table" and lk.swaps or {}) do
+    local f, t = M.hex(sw.from), M.hex(sw.to)
+    if f and t and #out.swaps < 8 then out.swaps[#out.swaps + 1] = { from = f, to = t } end
+  end
+  for k, v in pairs(type(lk.art) == "table" and lk.art or {}) do
+    if type(v) == "string" and v:match("^assets/") and not v:find("..", 1, true) then out.art[k] = v end
+  end
+  for k, v in pairs(type(lk.words) == "table" and lk.words or {}) do
+    if type(v) == "string" and v ~= "" then out.words[k] = v end
+  end
+  for _, t in ipairs(M.TOGGLES) do
+    if lk[t.key] ~= nil then out[t.key] = lk[t.key] end
+  end
+  if #out.swaps == 0 then out.swaps = nil end
+  return out
+end
+M.compileLook = compileLook
+
+-- Entry pages (step 4) --------------------------------------------------------
+--
+-- Pages after the game's own on a Pokemon's entry. Each piece of a page is
+-- shown once the Pokemon is seen, once it is caught, or never. Settings are
+-- per dex with a default, like the look: `gen3Pokedex.pages` (every dex),
+-- `nationalPages`, a dex's `pages`. Each holds
+--   on    { [page] = false }          a page switched off (nil = the default)
+--   show  { [piece] = "seen" | "caught" | "off" }
+--   words { [key] = text }            page titles and the R/S/E hint
+
+M.PAGES = {
+  { key = "stats", label = "Base stats", items = {
+    { key = "types", label = "Types", default = "seen" },
+    { key = "stats", label = "Base stats", default = "caught" },
+    { key = "total", label = "Stat total", default = "caught" },
+    { key = "abilities", label = "Abilities", default = "caught" },
+  } },
+  { key = "moves", label = "Moves", items = {
+    { key = "level", label = "Level-up moves", default = "caught" },
+    { key = "tm", label = "TM and HM moves", default = "caught" },
+    { key = "tutor", label = "Tutor moves", default = "caught" },
+    { key = "egg", label = "Egg moves", default = "caught" },
+  } },
+  { key = "evolutions", label = "Evolutions", items = {
+    { key = "evoFrom", label = "What it evolves from", default = "seen" },
+    { key = "evoInto", label = "What it evolves into", default = "seen" },
+    { key = "evoHow", label = "How (level, stone, trade...)", default = "caught" },
+  } },
+  { key = "forms", label = "Forms", items = {
+    { key = "formNames", label = "Its forms", default = "seen" },
+    { key = "formCaught", label = "Which forms are caught", default = "seen" },
+  } },
+  { key = "where", label = "Where to find", items = {
+    { key = "whereMap", label = "Maps", default = "seen" },
+    { key = "whereMethod", label = "Grass, surf, rock smash or rod", default = "seen" },
+    { key = "whereTime", label = "Time of day", default = "caught" },
+    { key = "whereSeason", label = "Season", default = "caught" },
+    { key = "whereRate", label = "How rare (%)", default = "caught" },
+    { key = "whereArea", label = "Area map", games = "FR/LG", default = "seen" },
+  } },
+}
+M.SHOWS = { "off", "seen", "caught" }
+M.SHOW_LABELS = { off = "Hidden", seen = "Once seen", caught = "Once caught" }
+M.PAGE_WORDS = {
+  { key = "titleStats", label = "Base stats title", hint = "BASE STATS" },
+  { key = "titleMoves", label = "Moves title", hint = "MOVES" },
+  { key = "titleEvolutions", label = "Evolutions title", hint = "EVOLUTION" },
+  { key = "titleForms", label = "Forms title", hint = "FORMS" },
+  { key = "titleWhere", label = "Where to find title", hint = "WHERE TO FIND" },
+  { key = "whereNone", label = "Not in the wild", hint = "NOT FOUND IN THE WILD" },
+  { key = "pagesHint", label = "How to open them", games = "R/S/E", hint = "SELECT: MORE" },
+}
+
+-- A scope's page settings (scope "default", "national" or a dex id)
+function M.pages(project, scope)
+  local p = M.ensure(project)
+  local holder, key
+  if scope == "default" then holder, key = p, "pages"
+  elseif scope == "national" then holder, key = p, "nationalPages"
+  else
+    holder, key = M.find(project, scope), "pages"
+    if not holder then return nil end
+  end
+  if type(holder[key]) ~= "table" then holder[key] = {} end
+  local pg = holder[key]
+  pg.on = type(pg.on) == "table" and pg.on or {}
+  pg.show = type(pg.show) == "table" and pg.show or {}
+  pg.words = type(pg.words) == "table" and pg.words or {}
+  return pg
+end
+
+local SHOW_OK = { off = true, seen = true, caught = true }
+local function compilePages(pg)
+  if type(pg) ~= "table" then return nil end
+  local out = { on = {}, show = {}, words = {} }
+  local hint = type(pg.on) == "table" and pg.on.hint
+  if hint == true or hint == false then out.on.hint = hint end
+  for _, page in ipairs(M.PAGES) do
+    local v = type(pg.on) == "table" and pg.on[page.key]
+    if v == true or v == false then out.on[page.key] = v end
+    for _, item in ipairs(page.items) do
+      local m = type(pg.show) == "table" and pg.show[item.key]
+      if SHOW_OK[m] then out.show[item.key] = m end
+    end
+  end
+  for _, wd in ipairs(M.PAGE_WORDS) do
+    local v = type(pg.words) == "table" and pg.words[wd.key]
+    if type(v) == "string" and v ~= "" then out.words[wd.key] = v end
+  end
+  if not next(out.on) and not next(out.show) and not next(out.words) then return nil end
+  return out
+end
+M.compilePages = compilePages
 
 -- In the game -----------------------------------------------------------------
 
@@ -481,11 +849,47 @@ function M.compile(project)
     end
     return out
   end
+  local function rulesOf(r)
+    r = type(r) == "table" and r or {}
+    local out = { basis = r.basis, star = r.star == true, bandsBy = r.bandsBy, completeText = r.completeText,
+      diploma = r.diploma, skip = numbers(r.skip), bands = {}, milestones = {} }
+    for _, band in ipairs(r.bands or {}) do
+      if tonumber(band.at) and type(band.text) == "string" and band.text ~= "" then
+        out.bands[#out.bands + 1] = { at = tonumber(band.at), text = band.text }
+      end
+    end
+    for i, m in ipairs(r.milestones or {}) do
+      if tonumber(m.at) then
+        out.milestones[#out.milestones + 1] = { key = m.key or i, at = tonumber(m.at), unit = m.unit, by = m.by,
+          item = tonumber(m.itemIndex), qty = tonumber(m.qty), flag = tonumber(m.flag), text = m.text }
+      end
+    end
+    return out
+  end
   local cfg = {
+    style = (M.family(project) ~= M.hostFamily(project)) and M.family(project) or nil,
     national = numbers(p.national), nationalName = p.nationalName or "National",
     nationalUnlock = p.nationalUnlock or "game", nationalFlag = tonumber(p.nationalFlag),
+    nationalRules = rulesOf(p.nationalRules), rateDex = p.rateDex or "here", rateGame = p.rateGame ~= false,
+    countsNational = p.countsNational ~= false,
+    look = compileLook(p.look), nationalLook = compileLook(p.nationalLook),
+    pages = compilePages(p.pages), nationalPages = compilePages(p.nationalPages),
     dexes = {},
   }
+  -- Forms, for the Forms page: the family's rows in order (the first is the
+  -- Pokemon itself)
+  for parent, family in pairs(project.gen3Forms or {}) do
+    local base = indexOf(parent)
+    local rows = {}
+    for i, row in ipairs(type(family) == "table" and family.forms or {}) do
+      local index = i == 1 and base or indexOf(row.species)
+      if index then rows[#rows + 1] = { index = index, name = tostring(row.name or "") } end
+    end
+    if base and #rows > 1 then
+      cfg.forms = cfg.forms or {}
+      cfg.forms[base] = rows
+    end
+  end
   for _, d in ipairs(p.dexes or {}) do
     local region = d.regionId and Regions.find(project, d.regionId) or nil
     local unlock = d.unlock or "always"
@@ -493,7 +897,8 @@ function M.compile(project)
     cfg.dexes[#cfg.dexes + 1] = {
       key = d.id, name = d.name, list = numbers(d.list), unlock = unlock, flag = tonumber(d.flag),
       prefixes = region and region.prefixes or {}, include = region and region.include or {},
-      exclude = region and region.exclude or {},
+      exclude = region and region.exclude or {}, rules = rulesOf(d.rules), look = compileLook(d.look),
+      pages = compilePages(d.pages),
     }
   end
   return cfg

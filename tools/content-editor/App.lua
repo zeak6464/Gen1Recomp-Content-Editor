@@ -1723,6 +1723,7 @@ function App.update(dt)
   if S.g3AnimPreview then require("Gen3AnimPreview").update(S,dt) end
   if S.g3IntroPreview then require("Gen3IntroPreview").update(S,dt) end
   if type(S.g3MinigamePreview)=="table" then require("Gen3MinigamePreview").update(S,dt) end
+  if type(S.g3DexPreview)=="table" then require("Gen3PokedexPreview").update(S,dt) end
   if S._g3AudioBake or S._g3AudioSource then require("Gen3Audio").update(S) end
   if Kit.scrollUpdate then
     pcall(function() Kit.scrollUpdate(dt or 0) end)
@@ -2178,6 +2179,9 @@ function App.keypressed(key)
   if Autocomplete.keypressed(S, key) then return end
   if not require("Generation").isGen3(S) and EventScriptEditor.keypressed(S, key, App) then return end
   if Kit.keypressed(key) then return end
+  -- POKEDEX > Try it: game keys while the preview has the keyboard
+  if S.tab == "pokedex" and type(S.g3DexPreview) == "table"
+      and require("Gen3PokedexPreview").keypressed(S, key) then return end
   if key == "escape" then
     if S._settingsOpen then require("SettingsPopup").close(S); return end
     if PalettePicker.keypressed(S, key) then return end

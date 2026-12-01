@@ -520,6 +520,9 @@ return function(data, encode)
           end
         end
       end
+      -- what the Pokedex's "Where to find" page reads (Gen3PokedexRuntime)
+      E._dayNightLists={encounters=daynight.encounters or {},crystal=daynight.crystal or {},allDay=daynight.allDay or {},
+        speciesNum=speciesNum,original=function(t) return originals[t] end}
       for _,name in ipairs({"onStep","rollLand","rollWater","rollRocks","rollFishing","hasFishingMons","rollSweetScent"}) do
         local key="editor.gen3.daynight.encounters."..name
         if type(E[name])=="function" and not E[key] then
