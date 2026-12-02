@@ -471,6 +471,119 @@ function M.whereIndex(src)
   return out
 end
 
+-- ---- The other game's Pokedex screens ---------------------------------------
+-- (gen3Pokedex.style) A FireRed / LeafGreen game showing R/S/E's screens, or
+-- the other way round. Their art and layouts are read from the player's own
+-- import of that game (the mod carries none); what the game itself has
+-- (entries, names, pictures) stays its own.
+M.SCREEN = { rse = "src.ui.game3.rse.pokedex", frlg = "src.ui.game3.pokedex" }
+M.OTHER_VERSIONS = { rse = { "emerald" }, frlg = { "firered", "leafgreen" } }
+-- the files those screens need that the other game hasn't got
+M.FOREIGN_PATHS = {
+  rse = { "data/generated/gba/rse/", "data/generated/gba/region_map/map_sections.lua", "data/generated/gba/pokemon/pokedex/regional.lua" },
+  frlg = { "data/generated/gba/pokemon/pokedex/", "data/generated/gba/region_map/" },
+}
+function M.foreignPath(style, rel)
+  rel = tostring(rel or "")
+  for _, p in ipairs(M.FOREIGN_PATHS[style] or {}) do
+    if rel:sub(1, #p) == p then return true end
+  end
+  return false
+end
+
+--- R/S/E's screens load layouts and pictures through scene_kit straight from
+-- the game's files: what this game hasn't got is read with `read(path)`.
+function M.wrapSceneKit(Kit, wanted, read)
+  if type(Kit) ~= "table" or Kit._dexOtherScreens then return end
+  Kit._dexOtherScreens = true
+  local tables, pics = {}, {}
+  local loadLua, image = Kit.loadLua, Kit.image
+  if type(loadLua) == "function" then
+    Kit.loadLua = function(path, ...)
+      local v = loadLua(path, ...)
+      if v ~= nil or not wanted(path) then return v end
+      if tables[path] == nil then
+        local t = false
+        local okR, bytes = pcall(read, path)
+        if okR and type(bytes) == "string" then
+          local okL, fn = pcall(load, bytes, "@" .. tostring(path))
+          if okL and fn then
+            local okV, value = pcall(fn)
+            if okV and type(value) == "table" then t = value end
+          end
+        end
+        tables[path] = t
+      end
+      return tables[path] or nil
+    end
+  end
+  if type(image) == "function" then
+    Kit.image = function(path, ...)
+      local v = image(path, ...)
+      if v ~= nil or not wanted(path) then return v end
+      if pics[path] == nil then
+        local img = false
+        local okR, bytes = pcall(read, path)
+        if okR and type(bytes) == "string" and love and love.graphics then
+          local okI, made = pcall(function() return love.graphics.newImage(love.filesystem.newFileData(bytes, tostring(path))) end)
+          if okI and made then
+            if made.setFilter then made:setFilter("nearest", "nearest") end
+            img = made
+          end
+        end
+        pics[path] = img
+      end
+      return pics[path] or nil
+    end
+  end
+end
+
+--- Set the game up for the other family's screens. false when the player
+-- has no import of that game (the game's own screens stay).
+function M.otherScreens(style)
+  local Cache = require("src.import.CacheFs")
+  local GV = require("src.core.GameVersion")
+  local prefix
+  for _, v in ipairs(M.OTHER_VERSIONS[style] or {}) do
+    local okP, pre = pcall(GV.cachePrefix, v)
+    if okP and type(pre) == "string" then
+      local okR, marker = pcall(Cache.readAt, pre .. "rom-cache.complete")
+      if okR and type(marker) == "string" then prefix = pre break end
+    end
+  end
+  if not prefix then return false end
+  local function wanted(rel) return M.foreignPath(style, rel) end
+  -- the cache: a file this game hasn't got, from the other game
+  if not Cache._dexOtherScreens then
+    Cache._dexOtherScreens = true
+    local readAt = Cache.readAt
+    Cache.readAt = function(path, ...)
+      local bytes = readAt(path, ...)
+      if bytes ~= nil then return bytes end
+      local rel = tostring(path)
+      local okH, host = pcall(GV.cachePrefix)
+      host = okH and type(host) == "string" and host or ""
+      if host ~= "" and rel:sub(1, #host) == host then rel = rel:sub(#host + 1) end
+      if rel:sub(1, #prefix) == prefix or not wanted(rel) then return nil end
+      return readAt(prefix .. rel)
+    end
+  end
+  -- R/S/E's screens' own loaders
+  local okK, Kit = pcall(require, "src.ui.game3.rse.scene_kit")
+  if okK then M.wrapSceneKit(Kit, wanted, function(path) return Cache.readAt(prefix .. path) end) end
+  -- the start menu opens these screens
+  local Screens = require("src.ui.game3.screens")
+  if not Screens._dexOtherScreens then
+    Screens._dexOtherScreens = true
+    local path = Screens.path
+    Screens.path = function(id, session)
+      if id == "pokedex" then return M.SCREEN[style] end
+      return path(id, session)
+    end
+  end
+  return true
+end
+
 --- The lists, worked out with no game behind them (also used by the tests).
 -- cfg = { national = {species...}, nationalName, nationalUnlock, nationalFlag,
 --   dexes = { {key, name, list = {species...}, unlock, flag, prefixes, include, exclude} } }
@@ -2503,12 +2616,23 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc) {
       local okF, P = pcall(Profile.forSession, session())
       if okF and type(P) == "table" and P.family then family = P.family end
     end
-    -- (the other game's screens: the editor's preview shows them already; the
-    -- game keeps its own until it can open them)
-    if (cfg.style == "frlg" or cfg.style == "rse") and type(mod.preview) == "table" then family = cfg.style end
+    -- (the game's own family: its rating words, diploma and catch screen)
     St.family = family
     if St.installed then return end
-    if family == "frlg" then St.installed = installFrlg() else St.installed = installRse() end
+    -- the other game's screens, when the mod uses them and the player has
+    -- that game's import (the editor's preview reads that game itself)
+    local style = (cfg.style == "frlg" or cfg.style == "rse") and cfg.style ~= family and cfg.style or nil
+    if style and type(mod.preview) ~= "table" then
+      local okO, on = pcall(M.otherScreens, style)
+      if not (okO and on) then style = nil end
+    end
+    local function install(f)
+      if f == "frlg" then return installFrlg() end
+      return installRse()
+    end
+    St.installed = install(family)
+    if style then St.installed = install(style) or St.installed end
+    St.style = style
   end)
 end
 

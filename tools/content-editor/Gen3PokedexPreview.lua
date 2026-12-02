@@ -458,6 +458,7 @@ end
 local function build(S, p)
   local src = assert(love.filesystem.read(M.RUNTIME), "Gen3PokedexRuntime.lua missing")
   local RT = assert(load(src, "=Gen3PokedexRuntime.lua"))()
+  p.RT = RT
   local names = M.requires(src)
   for _, n in ipairs(STATEFUL) do names[#names + 1] = n end
   names[#names + 1] = p.screen
@@ -686,6 +687,14 @@ end
 -- its cache, as the exported mod gives them to the game; and footprints
 -- borrowed from another of the game's Pokemon.
 function M.bridgeAssets(p)
+  -- the other game's screens load some files straight from that game's
+  -- folder (R/S/E's scene_kit): those come from the other game too
+  if p.foreignRead and p.RT and type(p.RT.wrapSceneKit) == "function" then
+    local okK, Kit = pcall(require, "src.ui.game3.rse.scene_kit")
+    if okK then
+      p.RT.wrapSceneKit(Kit, function(path) return p.RT.foreignPath(p.family, path) end, p.foreignRead)
+    end
+  end
   local Cache = package.loaded["src.import.CacheFs"]
   if type(Cache) ~= "table" then return end
   local name = type(Cache.readAt) == "function" and "readAt" or "read"
@@ -784,11 +793,18 @@ end
 
 -- ---------------------------------------------------------------- running
 
+-- A tap (a button under the screen, or a key let go at once) counts as held
+-- for a couple of steps: R/S/E's list scrolls on a held direction, and the
+-- game's 59.7 Hz frames don't fall on every one of the preview's steps.
+M.TAP_STEPS = 3
 local function newInput(p)
   local pressed, held = p.pressed, p.held
+  p.tap = p.tap or {}
+  for k in pairs(pressed) do p.tap[k] = M.TAP_STEPS end
+  local tap = p.tap
   return {
     wasPressed = function(_, k) return pressed[k] == true end,
-    isDown = function(_, k) return held[k] == true end,
+    isDown = function(_, k) return held[k] == true or (tap[k] or 0) > 0 end,
   }
 end
 
@@ -806,6 +822,7 @@ function M.step(p)
   end)
   if p.closed and p.pressed.a then M.open(p) end
   p.pressed = {}
+  for k, n in pairs(p.tap or {}) do p.tap[k] = n > 1 and n - 1 or nil end
 end
 
 function M.update(S, dt)

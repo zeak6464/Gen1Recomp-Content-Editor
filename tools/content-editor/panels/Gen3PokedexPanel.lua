@@ -891,8 +891,8 @@ local function styleRow(S, x, y, w, dirty)
     bx = bx + bw + 4 * s
   end
   if fam ~= Dex.hostFamily(p) then
-    K.text("micro", K.ellipsize("micro", "The preview shows them now; the game still opens its own until that part's built.",
-      math.max(20 * s, x + w - bx - 12 * s)), bx + 12 * s, y + 7 * s, PAL.yellow)
+    K.text("micro", K.ellipsize("micro", "In the game: when the player has " .. (fam == "rse" and "Emerald" or "FireRed or LeafGreen")
+      .. " imported (as the region needs); otherwise the game's own.", math.max(20 * s, x + w - bx - 12 * s)), bx + 12 * s, y + 7 * s, PAL.muted)
   end
   return y + 40 * s
 end
