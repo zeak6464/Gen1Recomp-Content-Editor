@@ -483,6 +483,17 @@ M.FOREIGN_PATHS = {
   rse = { "data/generated/gba/rse/", "data/generated/gba/region_map/map_sections.lua", "data/generated/gba/pokemon/pokedex/regional.lua" },
   frlg = { "data/generated/gba/pokemon/pokedex/", "data/generated/gba/region_map/" },
 }
+--- A footprint's path in the other family's folder (FR/LG keep them in
+-- pokemon/pokedex/footprints, R/S/E in pokemon/footprints), or nil.
+function M.footprintTwin(path)
+  path = tostring(path or "")
+  local head, n = path:match("^(.-pokemon/)pokedex/footprints/(%d+%.rgba)$")
+  if head then return head .. "footprints/" .. n end
+  head, n = path:match("^(.-pokemon/)footprints/(%d+%.rgba)$")
+  if head then return head .. "pokedex/footprints/" .. n end
+  return nil
+end
+
 function M.foreignPath(style, rel)
   rel = tostring(rel or "")
   for _, p in ipairs(M.FOREIGN_PATHS[style] or {}) do
@@ -560,6 +571,12 @@ function M.otherScreens(style)
     Cache.readAt = function(path, ...)
       local bytes = readAt(path, ...)
       if bytes ~= nil then return bytes end
+      -- (a footprint: the game's own, from where this game keeps them)
+      local twin = M.footprintTwin(path)
+      if twin then
+        bytes = readAt(twin, ...)
+        if bytes ~= nil then return bytes end
+      end
       local rel = tostring(path)
       local okH, host = pcall(GV.cachePrefix)
       host = okH and type(host) == "string" and host or ""
@@ -579,6 +596,175 @@ function M.otherScreens(style)
     Screens.path = function(id, session)
       if id == "pokedex" then return M.SCREEN[style] end
       return path(id, session)
+    end
+  end
+  return true
+end
+
+-- The words the other family's screens ask the game for, which this game's
+-- text hasn't got (plain English, as those games print them).
+M.OTHER_TEXT = {
+  rse = {
+    gText_CryOf = "CRY OF", gText_SizeComparedTo = "SIZE COMPARED TO ",
+    gText_PokedexRegistration = "POK\195\169DEX registration completed.",
+    gText_HTHeight = "HT", gText_WTWeight = "WT", gText_UnkHeight = "??'??\"", gText_UnkWeight = "????.? lbs.",
+    gText_Pokemon = "POK\195\169MON", gText_5MarksPokemon = "????? POK\195\169MON",
+    gText_SearchingPleaseWait = "Searching...\nPlease wait.", gText_SearchCompleted = "Search completed.",
+    gText_NoMatchingPkmnWereFound = "No matching POK\195\169MON were found.", gText_SelectorArrow = ">",
+    gText_NumberClear01 = "No.",
+  },
+  frlg = {
+    gText_5Dashes = "-----", gText_Area = "AREA", gText_AreaUnknown = "AREA UNKNOWN", gText_Cry = "CRY",
+    gText_HT = "HT", gText_WT = "WT", gText_Lbs = "lbs.", gText_Kanto = "KANTO", gText_National = "NATIONAL",
+    gText_Seen = "SEEN:", gText_Owned = "OWNED:", gText_Page = "PAGE", gText_Size = "SIZE", gText_Next = "A NEXT",
+    gText_PokedexPokemon = "POK\195\169MON", gText_PokemonListNoColor = "POK\195\169MON LIST",
+    gText_PokedexTableOfContents = "POK\195\169DEX   TABLE OF CONTENTS",
+    gText_PickOK = "PICK   A OK", gText_PickOKExit = "PICK   A OK   B CANCEL",
+    gText_PickFlipPageCheckCancel = "PICK   FLIP PAGE   A CHECK   B CANCEL",
+    gText_NextDataCancel = "A NEXT DATA   B CANCEL", gText_CancelPreviousData = "B CANCEL/PREVIOUS DATA",
+  },
+}
+do
+  local habitats = { "GRASSLAND", "FOREST", "WATER'S-EDGE", "SEA", "CAVE", "MOUNTAIN", "ROUGH-TERRAIN", "URBAN", "RARE" }
+  local T = M.OTHER_TEXT.frlg
+  local kanto = { "POK\195\169MON LIST", "NUMERICAL MODE", "POK\195\169MON HABITATS" }
+  local nat = { "POK\195\169MON LIST", "NUMERICAL MODE: KANTO", "NUMERICAL MODE: NATIONAL", "POK\195\169MON HABITATS" }
+  for i, h in ipairs(habitats) do
+    local name = h .. " POK\195\169MON"
+    T[string.format("sDexCategoryNamePtrs[%d]", i - 1)] = name
+    kanto[#kanto + 1], nat[#nat + 1] = name, name
+  end
+  for _, tail in ipairs({ "SEARCH", "A TO Z MODE", "TYPE MODE", "LIGHTEST MODE", "SMALLEST MODE", "POK\195\169DEX OTHER", "CLOSE POK\195\169DEX" }) do
+    kanto[#kanto + 1], nat[#nat + 1] = tail, tail
+  end
+  for i, text in ipairs(kanto) do T[string.format("sListMenuItems_KantoDexModeSelect[%d]", i - 1)] = text end
+  for i, text in ipairs(nat) do T[string.format("sListMenuItems_NatDexModeSelect[%d]", i - 1)] = text end
+end
+
+--- The other family's screens ask for words this game's text hasn't got (the
+-- game stops on a missing one): those come from M.OTHER_TEXT.
+function M.otherText()
+  local okT, RomText = pcall(require, "src.core.game3.rom_text")
+  if not (okT and type(RomText) == "table" and type(RomText.plain) == "function") then return false end
+  if RomText._dexOtherText then return true end
+  RomText._dexOtherText = true
+  local plain, has = RomText.plain, RomText.has
+  local function word(key)
+    local w = M.OTHER_TEXT.frlg[key] or M.OTHER_TEXT.rse[key]
+    if w == nil then return nil end
+    if type(has) ~= "function" then return nil end
+    local ok, there = pcall(has, key)
+    if ok and there then return nil end
+    return w
+  end
+  RomText.plain = function(key, ...)
+    local w = word(key)
+    if w ~= nil then return w end
+    return plain(key, ...)
+  end
+  return true
+end
+
+--- The player's picture on the other family's SIZE page: this game's own
+-- (R/S/E's page looks for Brendan / May, FR/LG's for Red / Leaf).
+function M.otherTrainer(style, session)
+  local okC, Chrome = pcall(require, "src.ui.game3.pokedex_chrome")
+  if not (okC and type(Chrome) == "table") then return false end
+  if style == "rse" then
+    local okK, Kit = pcall(require, "src.ui.game3.rse.scene_kit")
+    if not (okK and type(Kit) == "table" and type(Kit.rgbaImage) == "function") or Kit._dexOtherTrainer then return false end
+    Kit._dexOtherTrainer = true
+    local rgbaImage = Kit.rgbaImage
+    Kit.rgbaImage = function(path, ...)
+      local img = rgbaImage(path, ...)
+      if img == nil and tostring(path):find("trainers/front/nil%.rgba$") and type(Chrome.getTrainerPic) == "function" then
+        local s = type(session) == "function" and session() or nil
+        local g = s and (s.gender or s.playerGender)
+        local ok, pic = pcall(Chrome.getTrainerPic, (g == "female" or g == 1) and "female" or "male")
+        if ok and pic then return pic end
+      end
+      return img
+    end
+    return true
+  end
+  local okN, Constants = pcall(require, "src.core.game3.constants")
+  local okP, Profile = pcall(require, "src.core.game3.profile")
+  if not (okN and okP) then return false end
+  local ok = pcall(function()
+    local C = Constants.of(Profile.forSession(type(session) == "function" and session() or nil).id)
+    local male, female = C:id("trainer_classes", "TRAINER_PIC_BRENDAN"), C:id("trainer_classes", "TRAINER_PIC_MAY")
+    if male and female then
+      Chrome.TRAINER_PIC_IDS = { male = male, female = female }
+      if type(Chrome._images) == "table" then Chrome._images.trainer_red, Chrome._images.trainer_leaf = nil, nil end
+    end
+  end)
+  return ok
+end
+
+--- After a catch the game shows its own "registered" screen: show the other
+-- family's instead (the one the mod's dex uses).
+function M.catchScreens(style)
+  local okF, Fr = pcall(require, M.SCREEN.frlg)
+  local okR, Rse = pcall(require, M.SCREEN.rse)
+  if not (okF and okR and type(Fr) == "table" and type(Rse) == "table") then return false end
+  if type(Fr.showRegistration) ~= "function" or type(Rse.showCaughtMon) ~= "function" then return false end
+  local function battle()
+    return package.loaded["src.core.game3.battle"] or package.loaded["src.core.game3.battle.init"]
+  end
+  if style == "rse" and not Fr._dexCatchScreens then
+    -- a FireRed / LeafGreen game, R/S/E's screen
+    Fr._dexCatchScreens = true
+    local reg = Fr.showRegistration
+    Fr.showRegistration = function(species, opts)
+      opts = type(opts) == "table" and opts or {}
+      local B = battle()
+      -- (in a battle the game hands the buttons to R/S/E's screen itself)
+      local inBattle = type(B) == "table" and B._active and B._phase == "pokedex_reg"
+      if inBattle then B._rseDex = true end
+      -- (the caught Pokemon itself: Spinda's spots, Unown's letter, shiny)
+      local mon = inBattle and type(B._st) == "table" and type(B._st.enemy) == "table" and B._st.enemy.mon or nil
+      local shiny = false
+      if type(mon) == "table" then
+        local okP, P = pcall(require, "src.core.game3.pokemon")
+        if okP and type(P) == "table" and type(P.isShiny) == "function" then
+          local okS, sh = pcall(P.isShiny, mon)
+          shiny = okS and sh == true
+        end
+      end
+      mon = type(mon) == "table" and mon or {}
+      local ok = pcall(Rse.showCaughtMon, species, {
+        session = opts.session,
+        personality = mon.personality, otId = mon.otId, otSecretId = mon.otSecretId, shiny = shiny,
+        onDone = function()
+          if inBattle then B._rseDex = nil end
+          local done = opts.onDone or opts.onClose
+          if done then done() end
+        end,
+      })
+      if ok then return end
+      if inBattle then B._rseDex = nil end
+      return reg(species, opts)
+    end
+  elseif style == "frlg" and not Rse._dexCatchScreens then
+    -- a Ruby / Sapphire / Emerald game, FireRed / LeafGreen's screen
+    Rse._dexCatchScreens = true
+    local caught = Rse.showCaughtMon
+    Rse.showCaughtMon = function(species, opts)
+      opts = type(opts) == "table" and opts or {}
+      local ok = pcall(Fr.showRegistration, species, {
+        session = opts.session,
+        onDone = function()
+          if not opts.onDone then return end
+          -- what the battle goes back to: the Pokemon where that screen had it
+          local P = require("src.core.game3.pokemon")
+          local pid = opts.personality or 0
+          local pic = P.frontPic(P.picSpecies(species, pid), nil, opts.shiny, pid)
+          opts.onDone({ family = "frlg", sprite = { img = pic.image, x = 120, y = 64 }, species = species,
+            personality = opts.personality, otId = opts.otId, otSecretId = opts.otSecretId, shiny = opts.shiny })
+        end,
+      })
+      if ok then return end
+      return caught(species, opts)
     end
   end
   return true
@@ -1315,6 +1501,11 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc) {
       return whereCache[tonumber(sp)] or {}
     end,
   }
+  -- (the editor's preview reads the project's own Pokemon, which the game
+  -- gets from the mod's content)
+  if type(mod.preview) == "table" and type(mod.preview.pageData) == "function" then
+    pcall(mod.preview.pageData, pageData)
+  end
   M.pageData = pageData
   -- The pages for a Pokemon on dex `d` (worked out again when what is known
   -- of it changes)
@@ -1351,6 +1542,122 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc) {
         end
       end
     end
+  end
+
+  -- Kanto's own area map (FireRed / LeafGreen): a marker for each place a
+  -- Pokemon is found
+  local areaOfMap = {}
+  local function areaKeyFor(group, num)
+    local key = tostring(group) .. ":" .. tostring(num)
+    if areaOfMap[key] ~= nil then return areaOfMap[key] or nil end
+    local found = false
+    pcall(function()
+      if not PokedexData then return end
+      PokedexData.init()
+      local data = PokedexData._areaData or {}
+      local markers, mapsecToArea = data.markers or {}, data.mapsecToArea or {}
+      local family = require("src.import.gba.family").active()
+      local groups = family:groups()
+      local gTable = groups and groups.groups and (groups.groups[group] or groups.groups[group + 1])
+      local pretName = gTable and gTable.maps and (gTable.maps[num + 1] or gTable.maps[num])
+      local secId
+      local okM, Sections = pcall(require, "src.import.gba.map_sections_extract")
+      if family.aliases and okM and type(Sections) == "table" and Sections.getInfo then
+        local info = Sections.getInfo(nil, pretName)
+        secId = info and info.id
+      end
+      local area = secId and mapsecToArea[secId]
+      if not area and pretName then
+        local norm = "DEX_AREA_" .. tostring(pretName):gsub("^FR_", ""):gsub("^SEVII_", ""):gsub("([a-z])([A-Z])", "%1_%2"):upper()
+        if markers[norm] then area = norm end
+      end
+      if area and markers[area] then found = area end
+    end)
+    areaOfMap[key] = found
+    return found or nil
+  end
+  local function kantoMarkers(sp, entries)
+    local out, seenArea = {}, {}
+    for _, e in ipairs(entries or {}) do
+      local area = e.group and e.num and areaKeyFor(e.group, e.num)
+      if area and not seenArea[area] and PokedexData and PokedexData.getAreaMapKey(area) == "kanto" then
+        seenArea[area] = true
+        local m = PokedexData.getAreaMarker(area)
+        if m then out[#out + 1] = m end
+      end
+    end
+    return out
+  end
+
+  -- Hoenn's own area map (Ruby / Sapphire / Emerald): the picture the game's
+  -- AREA page shows for a Pokemon, to go in FireRed / LeafGreen's map box
+  local function hoennArea(sp)
+    sp = tonumber(sp)
+    if not sp then return nil end
+    St.hoennArea = St.hoennArea or {}
+    if St.hoennArea[sp] ~= nil then return St.hoennArea[sp] or nil end
+    local made = false
+    pcall(function()
+      local Rse = require("src.ui.game3.rse.pokedex")
+      local Area = require("src.ui.game3.rse.pokedex_area")
+      local Gfx = require("src.ui.game3.rse.pokedex_gfx")
+      local Kit = require("src.ui.game3.rse.scene_kit")
+      local Mapsec = require("src.ui.game3.rse.mapsec")
+      local RegionMap = require("src.ui.game3.rse.region_map")
+      local man = Gfx.manifest()
+      local rs = man.assetLayout == "rs"
+      local found = Area.findMapsWithMon(sp, Rse.areaContext({ session = session() }))
+      local pal = {}
+      for i = 0, 255 do pal[i] = 0 end
+      Gfx.loadPalette(pal, "areaMap", 112)
+      local map = rs and Kit.image(man.areaMap.png) or Gfx.renderMap8(Gfx.map("area_map"), "area_map", pal)
+      local tiles = Area.buildGlowTilemap(found.overworld, RegionMap.mapSecAt, man.area.glowMapping)
+      local glowPal = {}
+      for i = 0, 255 do glowPal[i] = 0 end
+      if rs then
+        for i = 0, tiles.n - 1 do tiles[i] = tiles[i] % 4096 end
+      end
+      Gfx.loadPalette(glowPal, "areaGlow", rs and 0 or Area.GLOW_PALETTE * 16)
+      local glow = Gfx.renderMap(tiles, "area_glow", glowPal, { rows = Area.SCREEN_HEIGHT })
+      local marks = Area.markerPositions(found.special, Mapsec.entry)
+      local canvas = love.graphics.newCanvas(240, 160)
+      canvas:setFilter("linear", "linear")
+      love.graphics.push("all")
+      love.graphics.setCanvas(canvas)
+      love.graphics.origin()
+      love.graphics.setScissor()
+      love.graphics.setShader()
+      love.graphics.clear(0, 0, 0, 1)
+      love.graphics.setColor(1, 1, 1, 1)
+      love.graphics.draw(map, 0, rs and 0 or 8)
+      if glow and #found.overworld > 0 then
+        love.graphics.setBlendMode("add")
+        love.graphics.setColor(0.75, 0.75, 0.75, 1)
+        love.graphics.draw(glow, 0, 8)
+        love.graphics.setBlendMode("alpha")
+        love.graphics.setColor(1, 1, 1, 1)
+      end
+      if #marks > 0 then
+        local img = Gfx.sprite("area_marker", 0, 16, 16, man.palettes.areaMarker)
+        for _, m in ipairs(marks) do love.graphics.draw(img, m.x - 8, m.y - 8) end
+      end
+      love.graphics.pop()
+      made = { canvas = canvas, places = #found.overworld + #marks }
+    end)
+    St.hoennArea[sp] = made
+    return made or nil
+  end
+  -- ... drawn in the 96 x 72 box at x, y. nil when the game has no Hoenn map.
+  local function drawHoennBox(sp, x, y)
+    local a = hoennArea(sp)
+    if not a then return nil end
+    love.graphics.push("all")
+    love.graphics.setColor(0, 0, 0, 1)
+    love.graphics.rectangle("fill", x, y, 96, 72)
+    love.graphics.setColor(1, 1, 1, 1)
+    love.graphics.draw(a.canvas, x, y + 4, 0, 0.4, 0.4)
+    love.graphics.pop()
+    return a
   end
 
   local function installFrlg()
@@ -1406,6 +1713,7 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc) {
     local show = Pokedex.show
     Pokedex.show = function(dex, opts)
       St.screen = "frlg"
+      St.hoennArea = nil
       St.dexSave = dex or (type(opts) == "table" and opts.session and opts.session.dex) or nil
       pick()
       local res = show(dex, opts)
@@ -1432,6 +1740,7 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc) {
       local reg = Pokedex.showRegistration
       Pokedex.showRegistration = function(species, opts)
         St.screen = "frlg"
+        St.hoennArea = nil
         St.dexSave = type(opts) == "table" and opts.session and opts.session.dex or nil
         pick()
         return reg(species, opts)
@@ -1536,48 +1845,31 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc) {
     local draw = Pokedex.draw
     -- Where to find: the game's own area map (the one its AREA page shows),
     -- with a marker on each place the Pokemon is found
-    local areaOfMap = {}
-    local function areaKeyFor(group, num)
-      local key = tostring(group) .. ":" .. tostring(num)
-      if areaOfMap[key] ~= nil then return areaOfMap[key] or nil end
-      local found = false
-      pcall(function()
-        PokedexData.init()
-        local data = PokedexData._areaData or {}
-        local markers, mapsecToArea = data.markers or {}, data.mapsecToArea or {}
-        local family = require("src.import.gba.family").active()
-        local groups = family:groups()
-        local gTable = groups and groups.groups and (groups.groups[group] or groups.groups[group + 1])
-        local pretName = gTable and gTable.maps and (gTable.maps[num + 1] or gTable.maps[num])
-        local secId
-        local okM, Sections = pcall(require, "src.import.gba.map_sections_extract")
-        if family.aliases and okM and type(Sections) == "table" and Sections.getInfo then
-          local info = Sections.getInfo(nil, pretName)
-          secId = info and info.id
-        end
-        local area = secId and mapsecToArea[secId]
-        if not area and pretName then
-          local norm = "DEX_AREA_" .. tostring(pretName):gsub("^FR_", ""):gsub("^SEVII_", ""):gsub("([a-z])([A-Z])", "%1_%2"):upper()
-          if markers[norm] then area = norm end
-        end
-        if area and markers[area] then found = area end
-      end)
-      areaOfMap[key] = found
-      return found or nil
-    end
-    pageData.areaMarkers = function(sp, entries)
-      local out, seenArea = {}, {}
-      for _, e in ipairs(entries or {}) do
-        local area = e.group and e.num and areaKeyFor(e.group, e.num)
-        if area and not seenArea[area] and PokedexData.getAreaMapKey(area) == "kanto" then
-          seenArea[area] = true
-          local m = PokedexData.getAreaMarker(area)
-          if m then out[#out + 1] = m end
-        end
-      end
-      return out
-    end
+    pageData.areaMarkers = kantoMarkers
     forgetPages()
+    -- AREA UNKNOWN (or ????? before it's allowed) across the map box
+    local function areaUnknown(mapX, mapY, text)
+      local upper = { fg = { 0, 0, 0, 1 }, shadow = { 230 / 255, 222 / 255, 197 / 255, 1 } }
+      local ellipse = okC and type(Chrome.getImage) == "function" and Chrome.getImage("blit_wide_ellipse") or nil
+      if ellipse then love.graphics.setColor(1, 1, 1, 1); love.graphics.draw(ellipse, mapX + 4, mapY + 28) end
+      if not text then
+        local ok, t = false, nil
+        if okR then ok, t = pcall(RomText.plain, "gText_AreaUnknown") end
+        text = (ok and type(t) == "string") and t or "AREA UNKNOWN"
+      end
+      local w = FrlgFont.measure and FrlgFont.measure(text, { small = true }) or 60
+      pcall(FrlgFont.draw, text, mapX + math.floor((96 - w) / 2), mapY + 29, { small = true, colors = upper })
+    end
+    -- In a Ruby / Sapphire / Emerald game the map box shows Hoenn, with the
+    -- places the game's own AREA page marks
+    local function hoennBox(sp, mapX, mapY, shown)
+      if St.family ~= "rse" then return false end
+      local a = drawHoennBox(shown ~= false and sp or 0, mapX, mapY)
+      if not a then return false end
+      if shown == false then areaUnknown(mapX, mapY, HIDDEN)
+      elseif a.places == 0 then areaUnknown(mapX, mapY) end
+      return true
+    end
     local function drawArea(area)
       if not (okC and type(Chrome.drawMap) == "function") then return end
       local upper = { fg = { 0, 0, 0, 1 }, shadow = { 230 / 255, 222 / 255, 197 / 255, 1 } }
@@ -1589,6 +1881,7 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc) {
         end
       end
       local mapX, mapY = 136, 64
+      if hoennBox(Pokedex.selectedSpecies, mapX, mapY, area.shown == true) then return end
       Chrome.drawMap("kanto", mapX, mapY)
       local markers = area.shown and area.markers or {}
       for _, m in ipairs(markers) do
@@ -1632,6 +1925,11 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc) {
         res = { pcall(drawEntryPage) }
       else
         res = { pcall(draw, ...) }
+        -- (the game's own SIZE / AREA card)
+        if res[1] and St.family == "rse" and Pokedex.open and (Pokedex.screen == "data" or Pokedex.screen == "registration")
+            and Pokedex.dataPage == 2 then
+          pcall(hoennBox, Pokedex._regSpecies or Pokedex.selectedSpecies, 136, 64)
+        end
       end
       St.drawing = false
       if not res[1] then error(res[2], 0) end
@@ -1926,9 +2224,42 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc) {
       return info and info.dexNum and speciesOf(info.dexNum) or nil
     end
     local frame = Pokedex.frame
+    local areaSpecies
     Pokedex.frame = function(s, inp)
       if St.screen == "rse" and St.cur and type(s) == "table" and not s.detached then
         local new = type(inp) == "table" and inp.new or nil
+        -- In a FireRed / LeafGreen game the AREA page is Kanto's own map (the
+        -- game's AREA page looks its places up on Hoenn's)
+        if St.family ~= "rse" then
+          areaSpecies = infoSpecies(s) or areaSpecies
+          local fading = okPal and type(s.pal) == "table" and s.pal:fadeActive()
+          local a = s.dexArea
+          if a then
+            if a.leave then
+              if not fading then
+                s.dexArea = nil
+                s.screenSwitchState, s.state = a.leave, 0
+                s.fn = a.leave == 2 and "loadCry" or "loadInfo"
+              end
+            elseif not fading and new and (new.b or new.right) then
+              a.leave = new.b and 1 or 2
+              se(new.b and "SE_PC_OFF" or "SE_DEX_PAGE")
+              if okPal and type(s.pal) == "table" then s.pal:beginFade(Pal.ALL, 0, 0, 16, Pal.BLACK) end
+            end
+            return frame(s, QUIET)
+          end
+          if s.fn == "loadArea" and (s.state or 0) >= 1 then
+            local sp = areaSpecies
+            local okM, marks = pcall(kantoMarkers, sp, sp and pageData.where(sp) or {})
+            s.dexArea = { species = sp, markers = okM and marks or {} }
+            s.fn, s.state, s.area, s.shown = "dexAreaOther", 0, nil, true
+            if okPal and type(s.pal) == "table" then
+              s.fadeExempt = { select = true }
+              s.pal:beginFade(Pal.ALL, 0, 16, 0, Pal.BLACK)
+            end
+            return frame(s, QUIET)
+          end
+        end
         -- the entry's own pages: SELECT on the INFO page; A / right on, B / left back
         if s.dexPages then
           local dp = s.dexPages
@@ -2043,6 +2374,48 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc) {
       end
       return out
     end
+    -- Kanto's area map on the AREA page (a FireRed / LeafGreen game)
+    local function drawOtherArea(s)
+      local okC, Chrome = pcall(require, "src.ui.game3.pokedex_chrome")
+      if not (okC and type(Chrome) == "table" and type(Chrome.getImage) == "function") then return end
+      local img = Chrome.getImage("map_kanto")
+      if not img then return end
+      local w, h = img:getWidth(), img:getHeight()
+      local k = (w * 2 <= 240 and h * 2 <= 144) and 2 or 1
+      love.graphics.push("all")
+      love.graphics.translate(math.floor((240 - w * k) / 2), 16 + math.floor((144 - h * k) / 2))
+      love.graphics.scale(k, k)
+      love.graphics.setColor(1, 1, 1, 1)
+      love.graphics.draw(img, 0, 0)
+      local marks = s.dexArea.markers or {}
+      for _, m in ipairs(marks) do
+        if type(Chrome.drawAreaMarker) == "function" then Chrome.drawAreaMarker(m.shape, m.x - 32, m.y) end
+      end
+      if #marks == 0 and okF and type(FrlgFont) == "table" then
+        local text = "AREA UNKNOWN"
+        local okT, RomText = pcall(require, "src.core.game3.rom_text")
+        if okT and type(RomText) == "table" and type(RomText.plain) == "function" then
+          local okP, t = pcall(RomText.plain, "gText_AreaUnknown")
+          if okP and type(t) == "string" and t ~= "" then text = t end
+        end
+        local tw = type(FrlgFont.measure) == "function" and FrlgFont.measure(text, { small = true }) or (#text * 5)
+        love.graphics.setColor(0, 0, 0, 0.6)
+        love.graphics.rectangle("fill", math.floor((w - tw) / 2) - 3, math.floor(h / 2) - 7, tw + 6, 13, 2, 2)
+        love.graphics.setColor(1, 1, 1, 1)
+        pcall(FrlgFont.draw, text, math.floor((w - tw) / 2), math.floor(h / 2) - 6,
+          { small = true, colors = { fg = { 1, 1, 1, 1 }, shadow = { 0.25, 0.25, 0.25, 1 } } })
+      end
+      -- (the screen's own fade)
+      local okK, Kit = pcall(require, "src.ui.game3.rse.scene_kit")
+      if okK and type(Kit) == "table" and type(Kit.fadeY) == "function" and type(s.pal) == "table" then
+        local okY, y = pcall(Kit.fadeY, s.pal, 0)
+        if okY and tonumber(y) and y > 0 then
+          love.graphics.setColor(0, 0, 0, math.min(16, y) / 16)
+          love.graphics.rectangle("fill", 0, 0, w, h)
+        end
+      end
+      love.graphics.pop()
+    end
     local drawBase = Pokedex.draw
     if type(drawBase) == "function" then
       Pokedex.draw = function(s, ...)
@@ -2084,6 +2457,7 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc) {
         local res = { pcall(drawBase, s, ...) }
         for i = #saved, 1, -1 do local e = saved[i]; e[1][e[2]] = e[3] end
         if not res[1] then error(res[2], 0) end
+        if s.dexArea and s.shown then pcall(drawOtherArea, s) end
         return (table.unpack or unpack)(res, 2)
       end
     end
@@ -2625,13 +2999,21 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc) {
     if style and type(mod.preview) ~= "table" then
       local okO, on = pcall(M.otherScreens, style)
       if not (okO and on) then style = nil end
+      if style then pcall(M.catchScreens, style) end
     end
+    pcall(M.otherText)
+    if style then pcall(M.otherTrainer, style, session) end
     local function install(f)
       if f == "frlg" then return installFrlg() end
       return installRse()
     end
-    St.installed = install(family)
-    if style then St.installed = install(style) or St.installed end
+    if style and type(mod.preview) == "table" then
+      -- (the preview only shows the dex: just the screens it uses)
+      St.installed = install(style)
+    else
+      St.installed = install(family)
+      if style then St.installed = install(style) or St.installed end
+    end
     St.style = style
   end)
 end

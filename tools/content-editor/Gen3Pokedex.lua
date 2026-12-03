@@ -208,7 +208,9 @@ M.HOENN_SIZE = 202
 --- How many Pokemon the Hoenn dex of the open game has.
 function M.hoennSize(S)
   local ok, EngineDex = pcall(require, "src.core.game3.dex")
-  if ok and type(EngineDex) == "table" and type(EngineDex.regionalMax) == "function" then
+  -- (FireRed / LeafGreen answer with Kanto's 151: Hoenn's size is only asked
+  -- of the games that have a Hoenn dex)
+  if M.hostFamily(S.project) == "rse" and ok and type(EngineDex) == "table" and type(EngineDex.regionalMax) == "function" then
     local okN, n = pcall(EngineDex.regionalMax, S.project and S.project.game)
     n = okN and tonumber(n) or nil
     if n and n >= 100 and n < 386 then return n end
@@ -216,12 +218,47 @@ function M.hoennSize(S)
   return M.HOENN_SIZE
 end
 
+-- The Hoenn dex in its own order, as National numbers (No. 1 Treecko to
+-- No. 202 Deoxys): for a FireRed / LeafGreen project with no Emerald region
+-- to read it from.
+M.HOENN_ORDER = {
+  252, 253, 254, 255, 256, 257, 258, 259, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270, 271,
+  272, 273, 274, 275, 276, 277, 278, 279, 280, 281, 282, 283, 284, 285, 286, 287, 288, 289, 63, 64,
+  65, 290, 291, 292, 293, 294, 295, 296, 297, 118, 119, 129, 130, 298, 183, 184, 74, 75, 76, 299,
+  300, 301, 41, 42, 169, 72, 73, 302, 303, 304, 305, 306, 66, 67, 68, 307, 308, 309, 310, 311,
+  312, 81, 82, 100, 101, 313, 314, 43, 44, 45, 182, 84, 85, 315, 316, 317, 318, 319, 320, 321,
+  322, 323, 218, 219, 324, 88, 89, 109, 110, 325, 326, 27, 28, 327, 227, 328, 329, 330, 331, 332,
+  333, 334, 335, 336, 337, 338, 339, 340, 341, 342, 343, 344, 345, 346, 347, 348, 174, 39, 40, 349,
+  350, 351, 120, 121, 352, 353, 354, 355, 356, 357, 358, 359, 37, 38, 172, 25, 26, 54, 55, 360,
+  202, 177, 178, 203, 231, 232, 127, 214, 111, 112, 361, 362, 363, 364, 365, 366, 367, 368, 369, 222,
+  170, 171, 370, 116, 117, 230, 371, 372, 373, 374, 375, 376, 377, 378, 379, 380, 381, 382, 383, 384,
+  385, 386,
+}
+
+local function builtInHoenn()
+  local out = {}
+  for num, nat in ipairs(M.HOENN_ORDER) do out[num] = { nat = nat, num = num } end
+  return out
+end
+
 --- Hoenn's own order (number -> National number), from the game's cache when
 -- the open game has one (Ruby / Sapphire / Emerald).
 function M.hoennOrder(S)
+  return M.hoennOrderRead(S) or builtInHoenn()
+end
+
+function M.hoennOrderRead(S)
   local read = S.data and S.data._gen3Read
-  if type(read) ~= "function" then return nil end
-  local ok, bytes = pcall(read, "data/generated/gba/pokemon/pokedex/regional.lua")
+  local rel = "data/generated/gba/pokemon/pokedex/regional.lua"
+  local ok, bytes = false, nil
+  if type(read) == "function" then ok, bytes = pcall(read, rel) end
+  if not ok or type(bytes) ~= "string" then
+    -- FireRed / LeafGreen have none: Emerald's, when its region is loaded
+    ok, bytes = pcall(function()
+      local link = require("Gen3Link").editor(S.project)
+      return link and link.read(rel) or nil
+    end)
+  end
   if not ok or type(bytes) ~= "string" then return nil end
   local chunk = load(bytes, "=regional", "t", {})
   local okC, pack = pcall(chunk or function() return nil end)
@@ -507,15 +544,44 @@ local function isFrlg(project)
   return game:find("fire", 1, true) ~= nil or game:find("leaf", 1, true) ~= nil
 end
 
+--- The Pokemon each game's own "has them all" check leaves out of the
+-- National dex. FireRed / LeafGreen and Emerald: Mew, Lugia, Ho-Oh, Celebi,
+-- Jirachi, Deoxys. Ruby / Sapphire (pokeruby/src/pokedex.c:4100): Mew,
+-- Chikorita, Celebi, Treecko, Jirachi, Deoxys - and they do want Lugia and
+-- Ho-Oh.
+M.NATIONAL_SKIP = { 151, 249, 250, 251, 385, 386 }
+M.NATIONAL_SKIP_RS = { 151, 152, 251, 252, 385, 386 }
+function M.nationalSkip(project)
+  local g = tostring(project and project.game or ""):lower()
+  if g == "ruby" or g == "sapphire" then return M.NATIONAL_SKIP_RS end
+  return M.NATIONAL_SKIP
+end
+
 --- The games' own rules, once per project: Kanto needs 150 (not Mew), Hoenn
 -- 200 (not Jirachi or Deoxys), National leaves out the ones FireRed's
 -- "has them all" leaves out; the game's regional dex earns a star, and on
 -- FireRed / LeafGreen the National one too.
 function M.defaultRules(S)
   local p = M.ensure(S.project)
-  if p.rulesSeeded then return false end
   if #M.species(S) == 0 then return false end
-  p.rulesSeeded = 1
+  if p.rulesSeeded == 1 then
+    -- (made before Ruby / Sapphire had their own National rule: put right if
+    -- it is still exactly the old default)
+    p.rulesSeeded = 2
+    local r = p.nationalRules
+    local want = M.nationalSkip(S.project)
+    if want ~= M.NATIONAL_SKIP and type(r) == "table" and type(r.skip) == "table" then
+      local old, same = M.idsFor(S, M.NATIONAL_SKIP), true
+      local have = {}
+      for _, id in ipairs(r.skip) do have[id] = true end
+      if #old ~= #r.skip then same = false end
+      for _, id in ipairs(old) do if not have[id] then same = false end end
+      if same then r.skip = M.idsFor(S, want); return true end
+    end
+    return false
+  end
+  if p.rulesSeeded then return false end
+  p.rulesSeeded = 2
   local function apply(id, name)
     local holder = id == "national" and p.nationalRules or (M.find(S.project, id) or {}).rules
     if type(holder) == "table" then return end
@@ -523,7 +589,7 @@ function M.defaultRules(S)
     if not r then return end
     local key = tostring(name or ""):lower()
     if id == "national" then
-      r.skip = M.idsFor(S, { 151, 249, 250, 251, 385, 386 })
+      r.skip = M.idsFor(S, M.nationalSkip(S.project))
       r.star = isFrlg(S.project)
     elseif key == "kanto" then
       r.skip = M.idsFor(S, { 151 })
@@ -658,6 +724,28 @@ function M.forFamily(family, games)
   if games == "all" then return true end
   if family == "frlg" then return games:find("FR/LG", 1, true) ~= nil end
   return games:find("Emerald", 1, true) ~= nil or games:find("R/S/E", 1, true) ~= nil
+end
+
+--- The screens in use, more exactly: "frlg", "emerald" (Emerald's, also what
+-- a FireRed / LeafGreen game borrows) or "rs" (Ruby's and Sapphire's own,
+-- which keep their words in their own place: a few options don't reach them).
+function M.screens(project)
+  local fam = M.family(project)
+  if fam == "frlg" then return "frlg" end
+  local g = tostring((project or {}).game or ""):lower()
+  if (g == "ruby" or g == "sapphire") and M.hostFamily(project) == "rse" then return "rs" end
+  return "emerald"
+end
+
+--- Is an option (tagged with the games it works on) for this project's screens?
+function M.shown(project, games)
+  games = tostring(games or "all")
+  if games == "all" then return true end
+  local kind = M.screens(project)
+  if kind == "frlg" then return games:find("FR/LG", 1, true) ~= nil end
+  if games:find("R/S/E", 1, true) then return true end
+  if kind == "emerald" then return games:find("Emerald", 1, true) ~= nil end
+  return games:find("R/S", 1, true) ~= nil
 end
 
 --- The look being edited: "default" (every dex), "national" or a dex id.

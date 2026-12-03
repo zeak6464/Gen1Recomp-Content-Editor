@@ -38,7 +38,7 @@ M.KEYS = {
 M.KEY_HELP = "Arrows move, Z = A, X = B, Enter = Start, Tab = Select, Q / E = L / R. Esc lets go."
 -- The preview runs on these pages of the POKEDEX tab (Rules and Rewards on
 -- the test save, the others on the showcase one).
-M.PAGES = { entries = true, rules = true, rewards = true, pages = true, look = true, try = true }
+M.PAGES = { list = true, entries = true, rules = true, rewards = true, pages = true, look = true, try = true }
 M.TEST_PAGES = { rules = true, rewards = true, try = true }
 M.STEP = 1 / 60
 
@@ -121,6 +121,49 @@ function M.config(project, forced)
   dex.enabled = enabled
   return ok and cfg or nil
 end
+
+-- Every look in the settings, as one text (R/S/E's screens paint their
+-- colours in when a page loads: a changed look shows once it loads again).
+local function lookSig(cfg)
+  if type(cfg) ~= "table" then return "" end
+  local looks = { cfg.look or false, cfg.nationalLook or false }
+  for _, d in ipairs(cfg.dexes or {}) do looks[#looks + 1] = d.look or false end
+  return require("ModWriter").encodeLua(looks)
+end
+
+-- The settings with no look at all: the game's own colours and pictures.
+local function plainLook(cfg)
+  local c = {}
+  for k, v in pairs(cfg) do c[k] = v end
+  c.look, c.nationalLook, c.dexes = nil, nil, {}
+  for i, d in ipairs(cfg.dexes or {}) do
+    local e = {}
+    for k, v in pairs(d) do e[k] = v end
+    e.look = nil
+    c.dexes[i] = e
+  end
+  return c
+end
+
+-- Load what the preview is showing again (the same dex, or the same entry).
+local function reload(p)
+  if p.showing == "entry" then
+    M.showEntry(p, p.entrySp, p.entryView, p.entryDex)
+  else
+    local following = p.following
+    M.open(p)
+    p.following = following
+  end
+end
+
+-- The game and the screens in use: a change of either starts it again.
+local function gameKey(S)
+  local game = require("Generation").id(S)
+  local Dex = require("Gen3Pokedex")
+  local fam = type(Dex.family) == "function" and Dex.family(S.project) or ""
+  return tostring(game) .. "/" .. tostring(fam)
+end
+M.gameKey = gameKey
 
 local function signature(cfg, game)
   if not cfg then return "off:" .. tostring(game) end
@@ -259,19 +302,47 @@ function M.projectPic(S, cacheTable, species, shiny)
   return cacheTable[key] or nil
 end
 
+-- The project's Pokemon by species number (new ones and edited ones).
+local function projectMons(project)
+  local out = {}
+  for _, rec in pairs((project and project.pokemon) or {}) do
+    if type(rec) == "table" and tonumber(rec.index) then out[tonumber(rec.index)] = rec end
+  end
+  return out
+end
+
+-- A project Pokemon's types as the game's numbers ({a, b}), or nil.
+local function typeNumbers(project, rec, ids)
+  if type(rec) ~= "table" or type(rec.types) ~= "table" or type(ids) ~= "table" then return nil end
+  local a = ids[rec.types[1]] or tonumber(rec.types[1])
+  local b = ids[rec.types[2]] or tonumber(rec.types[2]) or a
+  if not a then return nil end
+  return { a, b }
+end
+local function typeIds(project)
+  local ok, ids = pcall(function() return require("Gen3Types").ids(project) end)
+  return ok and type(ids) == "table" and ids or nil
+end
+
 local function quiet(Pokemon, names, S, pics)
   local name = Pokemon.name
   if name then
     Pokemon.name = function(sp, ...)
       local ok, v = pcall(name, sp, ...)
+      -- (the project's own name where it gave the Pokemon another)
+      local own = names[tonumber(sp) or -1]
+      if own and not (ok and v and tostring(v):upper() == own) then return own end
       if ok and v then return v end
-      return names[tonumber(sp) or -1] or "?????"
+      return "?????"
     end
   end
   local types = Pokemon.types
   if types then
-    Pokemon.types = function(...)
-      local ok, a, b = pcall(types, ...)
+    local mons, ids = projectMons(S and S.project), typeIds(S and S.project or {})
+    Pokemon.types = function(sp, ...)
+      local own = typeNumbers(S and S.project, mons[tonumber(sp) or -1], ids)
+      if own then return own end
+      local ok, a, b = pcall(types, sp, ...)
       if ok and a then return a, b end
       return { 0, 0 }
     end
@@ -290,6 +361,182 @@ local function quiet(Pokemon, names, S, pics)
         return nil
       end
     end
+  end
+end
+
+-- The entry pages in the editor: a Pokemon the project added or changed
+-- shows the project's own stats, abilities, moves and evolutions (the game
+-- gets them from the mod; the editor's copy of the game has only its own).
+-- Returns a function that swaps those readers into the runtime's page data.
+M.EVO = { EVO_FRIENDSHIP = 1, EVO_FRIENDSHIP_DAY = 2, EVO_FRIENDSHIP_NIGHT = 3, EVO_LEVEL = 4, EVO_TRADE = 5,
+  EVO_TRADE_ITEM = 6, EVO_ITEM = 7, EVO_LEVEL_ATK_GT_DEF = 8, EVO_LEVEL_ATK_EQ_DEF = 9, EVO_LEVEL_ATK_LT_DEF = 10,
+  EVO_LEVEL_SILCOON = 11, EVO_LEVEL_CASCOON = 12, EVO_LEVEL_NINJASK = 13, EVO_LEVEL_SHEDINJA = 14, EVO_BEAUTY = 15 }
+function M.projectData(S)
+  local project, data = S.project or {}, S.data or {}
+  local mons = projectMons(project)
+  if next(mons) == nil then return nil end
+  local speciesNo = {}
+  for _, bag in ipairs({ data.pokemon or {}, project.pokemon or {} }) do
+    for id, rec in pairs(bag) do
+      if type(rec) == "table" and tonumber(rec.index) then speciesNo[id] = tonumber(rec.index) end
+    end
+  end
+  local function label(id) return (tostring(id):gsub("_", " ")):upper() end
+  -- names for the numbers handed to the pages; ids with no number of the
+  -- game's get one of the preview's own
+  local names = { type = {}, ability = {}, move = {}, item = {} }
+  local made, nextNo = { type = {}, ability = {}, move = {}, item = {} }, { type = 100000, ability = 200000, move = 300000, item = 400000 }
+  local function own(kind, id, name)
+    local n = made[kind][id]
+    if not n then
+      n = nextNo[kind]; nextNo[kind] = n + 1
+      made[kind][id] = n
+      names[kind][n] = name
+    end
+    return n
+  end
+  local ids = typeIds(project)
+  local function typeNo(id)
+    local n = ids and ids[id] or tonumber(id)
+    if n then
+      local rec = (project.types or {})[id]
+      if rec then names.type[n] = tostring(rec.name or label(id)):upper() end
+      return n
+    end
+    return own("type", id, label(id))
+  end
+  local function recordNo(kind, bagName, id)
+    if type(id) == "number" then return id end
+    local rec = ((project[bagName] or {})[id]) or ((data[bagName] or {})[id])
+    local name = type(rec) == "table" and type(rec.name) == "string" and rec.name ~= "" and rec.name:upper() or label(id)
+    local n = type(rec) == "table" and tonumber(rec.index) or tonumber(id)
+    if n then names[kind][n] = name; return n end
+    return own(kind, id, name)
+  end
+  local function abilityNo(id)
+    if tonumber(id) then
+      local n = tonumber(id)
+      for _, r in pairs(project.gen3Behaviors or {}) do
+        if type(r) == "table" and r.kind == "ability" and tonumber(r.index) == n and r.name then names.ability[n] = tostring(r.name):upper() end
+      end
+      return n
+    end
+    return own("ability", id, label(id))
+  end
+  local tmLabel
+  local function tmLabels()
+    if tmLabel then return tmLabel end
+    tmLabel = {}
+    pcall(function()
+      local Pokemon = require("src.core.game3.pokemon")
+      for i = 0, 57 do
+        local mv = Pokemon.moveFromTmItem(289 + i)
+        if mv then tmLabel[mv] = i < 50 and string.format("TM%02d", i + 1) or string.format("HM%02d", i - 49) end
+      end
+    end)
+    return tmLabel
+  end
+  local function evoRow(e)
+    local method = M.EVO[e.method] or tonumber(e.method) or 0
+    local param = tonumber(e.level) or tonumber(e.param) or 0
+    if (method == 6 or method == 7) and e.item ~= nil then param = recordNo("item", "items", e.item) end
+    return { target = speciesNo[e.species] or tonumber(e.species) or 0, method = method, param = param }
+  end
+  local comesFrom
+  return function(pd)
+    local function swap(key, fn)
+      local game = pd[key]
+      pd[key] = function(a, ...)
+        local v = fn(a, game)
+        if v ~= nil then return v end
+        if type(game) == "function" then return game(a, ...) end
+        return nil
+      end
+    end
+    swap("types", function(sp)
+      local rec = mons[tonumber(sp)]
+      if not (rec and type(rec.types) == "table" and rec.types[1]) then return nil end
+      local a = typeNo(rec.types[1])
+      return { a, rec.types[2] and typeNo(rec.types[2]) or a }
+    end)
+    swap("typeName", function(n) return names.type[tonumber(n)] end)
+    swap("stats", function(sp)
+      local rec = mons[tonumber(sp)]
+      local b = rec and rec.baseStats
+      if type(b) ~= "table" then return nil end
+      return { hp = b.hp, atk = b.attack, def = b.defense, spa = b.specialAttack, spd = b.specialDefense, spe = b.speed }
+    end)
+    swap("abilities", function(sp)
+      local rec = mons[tonumber(sp)]
+      if not (rec and type(rec.abilities) == "table") then return nil end
+      local out = {}
+      for i = 1, 2 do
+        local id = rec.abilities[i]
+        out[i] = (id ~= nil and id ~= "" and id ~= "NONE") and abilityNo(id) or 0
+      end
+      return out
+    end)
+    swap("abilityName", function(n) return names.ability[tonumber(n)] end)
+    swap("learnset", function(sp)
+      local rec = mons[tonumber(sp)]
+      if not (rec and type(rec.learnset) == "table") then return nil end
+      local out = {}
+      for _, e in ipairs(rec.learnset) do
+        if type(e) == "table" and e.move ~= nil then out[#out + 1] = { tonumber(e.level) or 1, recordNo("move", "moves", e.move) } end
+      end
+      return out
+    end)
+    swap("moveName", function(n) return names.move[tonumber(n)] end)
+    swap("tmMoves", function(sp)
+      local rec = mons[tonumber(sp)]
+      if not (rec and type(rec.tmhm) == "table") then return nil end
+      local labels, out = tmLabels(), {}
+      for _, id in ipairs(rec.tmhm) do
+        local mv = recordNo("move", "moves", id)
+        out[#out + 1] = { label = labels[mv] or "TM", move = mv }
+      end
+      table.sort(out, function(a, b)
+        local ha, hb = a.label:sub(1, 2) == "HM", b.label:sub(1, 2) == "HM"
+        if ha ~= hb then return hb end
+        return a.label < b.label
+      end)
+      return out
+    end)
+    swap("evolutions", function(sp)
+      local rec = mons[tonumber(sp)]
+      if not rec then return nil end
+      local out = {}
+      for _, e in ipairs(type(rec.evolutions) == "table" and rec.evolutions or {}) do
+        if type(e) == "table" then out[#out + 1] = evoRow(e) end
+      end
+      return out
+    end)
+    swap("evolvesFrom", function(sp, game)
+      if not comesFrom then
+        comesFrom = {}
+        for from, rec in pairs(mons) do
+          for _, e in ipairs(type(rec.evolutions) == "table" and rec.evolutions or {}) do
+            if type(e) == "table" then
+              local row = evoRow(e)
+              if row.target > 0 then
+                comesFrom[row.target] = comesFrom[row.target] or {}
+                table.insert(comesFrom[row.target], { from = from, method = row.method, param = row.param })
+              end
+            end
+          end
+        end
+      end
+      local out = {}
+      for _, e in ipairs(comesFrom[tonumber(sp)] or {}) do out[#out + 1] = e end
+      -- (the game's own, but not from a Pokemon the project has changed)
+      local ok, list = pcall(game or function() return {} end, sp)
+      for _, e in ipairs(ok and type(list) == "table" and list or {}) do
+        if not mons[tonumber(e.from) or -1] then out[#out + 1] = e end
+      end
+      table.sort(out, function(a, b) return (tonumber(a.from) or 0) < (tonumber(b.from) or 0) end)
+      return out
+    end)
+    swap("itemName", function(n) return names.item[tonumber(n)] end)
   end
 end
 
@@ -515,11 +762,13 @@ local function build(S, p)
         Data._entries = M.mergeEntries(p.baseEntries, p.entryRows)
       end
     end
+    -- (words the screens ask for that this game's text hasn't got)
+    pcall(RT.otherText)
     if p.cfg then
       p.handlers = {}
       p.mod = {
         id = "pokedex_preview",
-        preview = { where = function() return M.whereSource(S) end },
+        preview = { where = function() return M.whereSource(S) end, pageData = M.projectData(S) },
         events = { on = function(_, name, fn)
           p.handlers[name] = p.handlers[name] or {}
           table.insert(p.handlers[name], fn)
@@ -557,6 +806,28 @@ local function build(S, p)
   p.ready = true
 end
 
+-- The game keeps what it has read of a game (its text, the dex's data and
+-- pictures): another game's project must not be shown with the last one's.
+function M.freshGame(game)
+  if M.lastGame == game then return false end
+  M.lastGame = game
+  local function loaded(name) local t = package.loaded[name]; return type(t) == "table" and t or nil end
+  local Space = loaded("src.core.game3.scripting.space")
+  if Space then Space.bundle = nil end
+  local Data = loaded("src.core.game3.pokedex_data")
+  if Data then
+    Data._entries, Data._categories, Data._orders, Data._areaData, Data._speciesWildAreas = nil, nil, nil, nil, nil
+  end
+  local Chrome = loaded("src.ui.game3.pokedex_chrome")
+  if Chrome then
+    Chrome._installed = nil
+    if type(Chrome._images) == "table" then Chrome._images = {} end
+  end
+  local Mapsec = loaded("src.ui.game3.rse.mapsec")
+  if Mapsec and type(Mapsec.reset) == "function" then pcall(Mapsec.reset) end
+  return true
+end
+
 -- Start (or start again) the preview for the open project. A rebuild keeps
 -- the pretend save.
 function M.start(S, keep)
@@ -564,6 +835,7 @@ function M.start(S, keep)
   M.stop(S)
   local Generation = require("Generation")
   local game = Generation.id(S)
+  M.freshGame(game)
   local screen, family = M.screenFor(game)
   -- the other game's screens (its region loaded): drawn from that game's files
   local DexMod = require("Gen3Pokedex")
@@ -584,11 +856,14 @@ function M.start(S, keep)
   }
   if keep and type(old) == "table" and old.session and old.game == game then
     p.trySession, p.standing, p.log, p.bag = old.trySession or old.session, old.standing, old.log, old.bag
+    p.focused = old.focused
   end
   p.cfg = M.config(S.project)
   p.bench = p.cfg or M.config(S.project, true)
   local list, tune = M.split(p.cfg)
-  p.listSig, p.tuneSig = signature(list, game), signature(tune, game)
+  local key = gameKey(S)
+  p.listSig, p.tuneSig = signature(list, key), signature(tune, key)
+  p.lookSig = lookSig(p.cfg)
   p.entrySig = require("ModWriter").encodeLua(M.entryRows(S))
   p.printSig = require("Gen3Footprints").signature(S.project)
   S.g3DexPreview = p
@@ -636,7 +911,13 @@ function M.followDex(p, dexKey)
   local want = "dex|" .. tostring(dexKey)
   if p.following == want then return end
   p.following = want
-  if p.tools then scoped(p, function() p.tools.saved().last = dexKey end) end
+  if p.tools then
+    scoped(p, function() p.tools.saved().last = dexKey end)
+  elseif p.family == "rse" and type(p.session) == "table" and type(p.session.pokedex) == "table" then
+    -- (lists not in use yet: the game's own dex, which opens on the National
+    -- list once that is unlocked)
+    p.session.pokedex.mode = dexKey == "national" and 1 or 0
+  end
   M.open(p)
   -- FireRed / LeafGreen open on the list of dexes: A goes into this one
   if p.family ~= "rse" and p.cfg then p.pressed.a = true; M.step(p) end
@@ -716,6 +997,18 @@ function M.bridgeAssets(p)
     local to = require("Gen3Footprints").redirect((p.project or {}).gen3FootprintFrom or {}, path)
     if to then return original(to, ...) end
     local bytes = original(path, ...)
+    -- (a footprint the other family's screens ask for: where this game keeps it)
+    if bytes == nil and p.RT and type(p.RT.footprintTwin) == "function" then
+      local twin = p.RT.footprintTwin(path)
+      if twin then
+        local twinKey = p.RT.footprintTwin(key)
+        local asset2 = p.path and twinKey and ((p.project or {}).gen3Assets or {})[twinKey]
+        if asset2 and type(asset2.file) == "string" and asset2.file:match("^assets/") then
+          bytes = IO.readText(p.path .. "/" .. asset2.file)
+        end
+        if bytes == nil then bytes = original(twin, ...) end
+      end
+    end
     -- the other game's screens: what this game hasn't got comes from that game
     if bytes == nil and p.foreignRead then
       local okF, other = pcall(p.foreignRead, key)
@@ -745,11 +1038,22 @@ function M.ensure(S)
   local p = S.g3DexPreview
   if type(p) ~= "table" or p.project ~= S.project or p.data ~= S.data then p = M.start(S) end
   local now = love.timer and love.timer.getTime() or 0
-  if p.error or not (p.checkedAt == nil or now - p.checkedAt > 0.25 or now < p.checkedAt) then return p end
+  if not (p.checkedAt == nil or now - p.checkedAt > 0.25 or now < p.checkedAt) then return p end
   p.checkedAt = now
-  local game = require("Generation").id(S)
+  local game = gameKey(S)
   local cfg = M.config(S.project)
   local list, tune = M.split(cfg)
+  if p.error then
+    -- it stopped on an error: any change to the dex starts it again
+    local rows = M.entryRows(S)
+    if signature(list, game) ~= p.listSig or signature(tune, game) ~= p.tuneSig
+        or require("ModWriter").encodeLua(rows) ~= p.entrySig
+        or require("Gen3Footprints").signature(S.project) ~= p.printSig then
+      p = M.start(S, true)
+      p.checkedAt = now
+    end
+    return p
+  end
   if signature(list, game) ~= p.listSig then
     local showing, sp, view, dexKey = p.showing, p.entrySp, p.entryView, p.entryDex
     p = M.start(S, true)
@@ -762,6 +1066,11 @@ function M.ensure(S)
     p.tuneSig = tuneSig
     p.cfg, p.bench = cfg, cfg or p.bench
     if p.tools and type(p.tools.retune) == "function" then scoped(p, p.tools.retune, cfg) end
+    local looks = lookSig(cfg)
+    if looks ~= p.lookSig then
+      p.lookSig = looks
+      if p.family == "rse" then reload(p) end
+    end
   end
   local printSig = require("Gen3Footprints").signature(S.project)
   if printSig ~= p.printSig then
@@ -837,9 +1146,14 @@ function M.update(S, dt)
   if M.usePage(p, S.g3DexPage) then M.open(p) end
   p.held = {}
   if p.focused and love.keyboard and love.keyboard.isDown then
+    -- (with Ctrl down the letters are the editor's: Ctrl+S saves)
+    local okC, ctrl = pcall(function() return love.keyboard.isDown("lctrl") or love.keyboard.isDown("rctrl") end)
+    ctrl = okC and ctrl
     for key, button in pairs(M.KEYS) do
-      local ok, down = pcall(love.keyboard.isDown, key)
-      if ok and down then p.held[button] = true end
+      if not (ctrl and #key == 1) then
+        local ok, down = pcall(love.keyboard.isDown, key)
+        if ok and down then p.held[button] = true end
+      end
     end
   end
   p.acc = p.acc + math.min(math.max(tonumber(dt) or 0, 0), 0.1)
@@ -1137,6 +1451,21 @@ function M.gameArt(p, piece)
   if p.family ~= src.family then
     return nil, src.family == "rse" and "That one is Ruby / Sapphire / Emerald's" or "That one is FireRed / LeafGreen's"
   end
+  -- the game's own, not the dex's look: its colours and pictures come off
+  -- for the export and go back on after
+  local dressed = p.cfg and p.tools and type(p.tools.retune) == "function" and lookSig(p.cfg) ~= lookSig(plainLook(p.cfg))
+  if dressed then
+    scoped(p, p.tools.retune, plainLook(p.cfg))
+    if p.family == "rse" then reload(p) end
+  end
+  local function done(...)
+    if dressed then
+      scoped(p, p.tools.retune, p.cfg)
+      if p.family == "rse" then reload(p) end
+      p.error = nil
+    end
+    return ...
+  end
   local function findLayer()
     return scoped(p, function()
       local Screen = package.loaded[p.screen]
@@ -1159,7 +1488,7 @@ function M.gameArt(p, piece)
       end
       img = findLayer()
     end
-    if not img then return nil, "The game's screen didn't show that picture" end
+    if not img then return done(nil, "The game's screen didn't show that picture") end
   end
   local current = { love.graphics.getCanvas() }
   local canvas = love.graphics.newCanvas(src.w, src.h)
@@ -1183,8 +1512,8 @@ function M.gameArt(p, piece)
   end
   love.graphics.setCanvas(unpackAll(current))
   love.graphics.pop()
-  if not ok then return nil, err or "The game's picture isn't there" end
-  return canvas:newImageData():encode("png"):getString()
+  if not ok then return done(nil, err or "The game's picture isn't there") end
+  return done(canvas:newImageData():encode("png"):getString())
 end
 
 -- Save the game's picture as a PNG in the mod's gen3-export folder (not
@@ -1300,7 +1629,7 @@ function M.drawScreen(S, App, x, y, w, h, opts)
     by = by + 30 * s
   end
   if not p.cfg then
-    for _, line in ipairs(wrapLines(K, "micro", "These lists aren't used in the game yet: this is the game's own Pokedex, which stops at No. 386.", math.max(cw, 200 * s))) do
+    for _, line in ipairs(wrapLines(K, "micro", "These lists aren't used in the game yet, so this is the game's own Pokedex (it stops at No. 386). Your changes show here once they are.", math.max(cw, 200 * s))) do
       K.text("micro", line, cx, by, PAL.yellow)
       by = by + 16 * s
     end

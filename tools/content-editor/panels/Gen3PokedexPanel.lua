@@ -390,7 +390,22 @@ function M.draw(S, x, y, w, h, App)
   end
   local listY = fy + 28 * s
   local sideW = 230 * s
-  local listW = math.max(260 * s, math.min(fw - sideW - 16 * s, 520 * s))
+  -- the dex itself beside the list (when there's room), changing as Pokemon
+  -- are added, moved and taken out
+  local pvTake = 0
+  do
+    local room = fw - (520 * s + 16 * s + sideW) - 30 * s
+    if room >= 250 * s then
+      local pw = math.min(room, 484 * s)
+      local px = fx + fw - pw
+      local ph = (y + h) - listY
+      K.card(px - 10 * s, listY, pw + 10 * s, ph, 10 * s)
+      local pv = Preview.drawScreen(S, App, px, listY + 10 * s, pw - 4 * s, ph - 10 * s, { maxScale = 2, title = "PREVIEW" })
+      if type(pv) == "table" and pv.ready then Preview.followDex(pv, dexKey) end
+      pvTake = pw + 30 * s
+    end
+  end
+  local listW = math.max(260 * s, math.min(fw - pvTake - sideW - 16 * s, 520 * s))
   local listH = math.max(80 * s, (y + h) - listY - 8 * s)
   K.card(fx, listY, listW, listH, 12 * s)
   local rowH = 26 * s
@@ -983,7 +998,7 @@ function M.drawLook(S, App, x, y, w, h, id, national, dirty)
       K.text("micro", "Blank: " .. (own and "the default" or "the game's") .. ".", gx, gy, PAL.muted)
       gy = gy + 20 * s
       for _, wd in ipairs(Dex.WORDS) do
-        if Dex.forFamily(fam, wd.games) then
+        if Dex.shown(p, wd.games) then
         K.text("micro", wd.label, gx, gy + 2 * s, PAL.text)
         local hint = own and def.words[wd.key] or wd.hint
         local v = K.textfield("g3_look_word_" .. wd.key, gx + 170 * s, gy, math.max(120 * s, gw - 170 * s), 26 * s, lk.words[wd.key] or "", hint)
@@ -1000,7 +1015,7 @@ function M.drawLook(S, App, x, y, w, h, id, national, dirty)
   fy = group(S, "look.list", x, fy, w, "Numbers, list and entry card", toggles == 0 and "as usual" or (toggles .. " changed"), false,
     function(gx, gy, gw)
       for _, t in ipairs(Dex.TOGGLES) do
-        if Dex.forFamily(fam, t.games) then
+        if Dex.shown(p, t.games) then
         K.text("micro", (t.label:gsub("%s*%(FR/LG%)", "")), gx, gy + 7 * s, PAL.text)
         local v = lk[t.key]
         local label
@@ -1125,7 +1140,7 @@ function M.drawPages(S, App, x, y, w, h, id, national, dirty)
     if on then
       local n = {}
       for _, item in ipairs(page.items) do
-        if Dex.forFamily(fam, item.games) then
+        if Dex.shown(p, item.games) then
           local v = showOf(item)
           n[v] = (n[v] or 0) + 1
         end
@@ -1148,7 +1163,7 @@ function M.drawPages(S, App, x, y, w, h, id, national, dirty)
           K.text("micro", "When each part shows:", gx, gy, PAL.muted)
           gy = gy + 20 * s
           for _, item in ipairs(page.items) do
-            if Dex.forFamily(fam, item.games) then
+            if Dex.shown(p, item.games) then
             local v, fallback = showOf(item)
             K.text("micro", item.label, gx, gy + 6 * s, PAL.text)
             local hx = gx + 200 * s
@@ -1180,7 +1195,7 @@ function M.drawPages(S, App, x, y, w, h, id, national, dirty)
       K.text("micro", "Blank: " .. (own and "the default" or "the usual") .. ".", gx, gy, PAL.muted)
       gy = gy + 20 * s
       for _, wd in ipairs(Dex.PAGE_WORDS) do
-        if Dex.forFamily(fam, wd.games) then
+        if Dex.shown(p, wd.games) then
           K.text("micro", wd.label, gx, gy + 6 * s, PAL.text)
           local hint = own and def.words[wd.key] or wd.hint
           local v = K.textfield("g3_pages_word_" .. wd.key, gx + 170 * s, gy, math.max(120 * s, gw - 170 * s), 26 * s, pg.words[wd.key] or "", hint)
