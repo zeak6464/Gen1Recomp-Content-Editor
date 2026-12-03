@@ -925,6 +925,57 @@ function M.drawLook(S, App, x, y, w, h, id, national, dirty)
   local lk = Dex.look(p, scope)
   local def = Dex.look(p, "default")
   if not lk then return fy end
+
+  -- before / after the National dex: the colours and pictures of each
+  local stage = national and "after" or (S.g3DexStage == "before" and "before" or "after")
+  K.text("small", "Stage", x, fy + 6 * s, PAL.heading)
+  local bx = x + 100 * s
+  for _, opt in ipairs({ { "before", "Before National" }, { "after", "After National" } }) do
+    local bw = (K.textWidth("micro", opt[2]) or 100 * s) + 28 * s
+    local can = not (national and opt[1] == "before")
+    if K.button(bx, fy, bw, 26 * s, opt[2], { kind = stage == opt[1] and "primary" or "ghost", font = "micro", enabled = can,
+        tooltip = not can and "The National dex only opens once the player has it"
+          or (opt[1] == "before" and "Colours and pictures before the player has the National dex"
+          or "Colours and pictures once the player has it (the game switches to its National colours then)") }) then
+      S.g3DexStage = opt[1]
+      stage = opt[1]
+    end
+    bx = bx + bw + 4 * s
+  end
+  K.text("micro", K.ellipsize("micro", "Colours and pictures are set for each. The preview shows the one picked.",
+    math.max(20 * s, x + w - bx - 12 * s)), bx + 12 * s, fy + 7 * s, PAL.muted)
+  fy = fy + 40 * s
+  if stage == "after" then
+    -- what it looks like underneath: the game's National colours, or a dex's own
+    local st = Dex.lookStage(p, scope, "after")
+    local dexes = Dex.ensure(p).dexes or {}
+    -- which look it starts from: the game's National one, or a regional dex's
+    local ids, labels = { "game" }, { game = "Game's National look" }
+    for _, d in ipairs(dexes) do
+      ids[#ids + 1] = "dex:" .. tostring(d.id)
+      labels["dex:" .. tostring(d.id)] = tostring(d.name) .. " dex"
+    end
+    local cur = (st.regional and st.from and labels["dex:" .. tostring(st.from)]) and ("dex:" .. tostring(st.from)) or "game"
+    K.text("small", "National Dex Template", x, fy + 6 * s, PAL.heading)
+    require("ChoicePicker").field(S, { x = x + 200 * s, y = fy, w = math.min(300 * s, math.max(160 * s, w - 200 * s)), h = 26 * s,
+      ids = ids, labels = labels, current = cur, title = "NATIONAL DEX TEMPLATE",
+      tooltip = "What it looks like once the player has the National dex: the game's National look, or a regional dex's (its colours underneath, its tint, swaps and pictures). Change it after as you like",
+      onPick = function(id)
+        if id == "game" then
+          Dex.clearStage(p, scope)
+          dirty("After National: the game's National look")
+        else
+          local fromId = id:sub(5)
+          local d = Dex.find(p, fromId)
+          Dex.copyStage(p, scope, fromId)
+          dirty("After National: copied from the " .. tostring(d and d.name or fromId) .. " dex")
+        end
+      end })
+    fy = fy + 40 * s
+  end
+  local defLk = def
+  lk = Dex.lookStage(p, scope, stage)
+  def = (scope == "default") and lk or Dex.lookStage(p, "default", stage)
   lk.swaps = type(lk.swaps) == "table" and lk.swaps or {}
 
   -- colours
@@ -989,6 +1040,8 @@ function M.drawLook(S, App, x, y, w, h, id, national, dirty)
       return gy
     end)
   if #lk.swaps == 0 then lk.swaps = nil end
+  local stageLk, stageDef = lk, def
+  lk, def = Dex.look(p, scope), defLk
 
   -- words
   local words = countSet(lk.words)
@@ -1051,7 +1104,8 @@ function M.drawLook(S, App, x, y, w, h, id, national, dirty)
       return gy
     end)
 
-  -- pictures of your own
+  -- pictures of your own (for the stage picked)
+  lk, def = stageLk, stageDef
   local arts = 0
   for k in pairs(lk.art) do if (Dex.ART_FAMILY[k] or fam) == fam then arts = arts + 1 end end
   fy = group(S, "look.art", x, fy, w, "Pictures", arts == 0 and "the game's art" or (arts .. " of your own"), false,
@@ -1076,7 +1130,7 @@ function M.drawLook(S, App, x, y, w, h, id, national, dirty)
         end
         if K.button(gx + gw - 170 * s, gy + 2 * s, 80 * s, 26 * s, "Pick PNG", { kind = "ghost", font = "micro", tooltip = piece.size }) then
           App.pickFile(piece.label .. " (" .. piece.size .. ")", "PNG (*.png)|*.png", function(picked)
-            local rel, err = Dex.importArt(S, scope, piece.key, picked)
+            local rel, err = Dex.importArt(S, scope, piece.key, picked, stage)
             if rel then dirty("Art added: " .. rel) else S.status = tostring(err) end
           end)
         end

@@ -566,6 +566,23 @@ flips — plus your painted pixels; no game graphics. In game the blocks are
 rebuilt from the player's own saved data and written into that tileset's
 atlas, so ROM maps and maps built in the editor both show them.
 
+**Sheet: Export PNG / Import edited PNG.** *Export PNG* saves every block of
+the tileset as one picture in the mod's `exports/tilesets` folder: one 16×16
+cell per block, cell N is block N, both layers drawn (see-through pixels show
+the backdrop colour). Edit it in any image editor and *Import edited PNG*
+reads it back: every cell that changed becomes an edit of that block, and a
+drawing in an empty cell from id 640 becomes a new block (make the picture
+taller for more rows). Nothing changes until **Apply**, and one Undo takes it
+back; importing the untouched export again removes the edits. Only the
+changed pixels are stored, as your tiles painted over the game's, so no game
+graphics go into the mod and animated tiles keep moving. Colours follow the
+hardware: every 8×8 tile keeps the palette it already uses (15 colours and
+see-through), a changed pixel takes that palette's colour — the top layer's
+or the bottom layer's, whichever has it — and a colour neither has becomes
+the nearest one; the summary before Apply says how many pixels that is. A
+new block's corners each take the palette that draws them best. The picture
+must keep the export's width.
+
 **Rotate** (beside H-flip and V-flip) turns the selected slot's tile a
 quarter turn clockwise, as it shows. The game can flip a tile but not turn
 it, so the tile becomes one of yours: it names the game tile and how many

@@ -33,6 +33,7 @@ function M.ensure(project)
   if type(p.index) ~= "table" then p.index = {} end
   p.nationalName = p.nationalName or "National"
   p.nationalUnlock = p.nationalUnlock or "game"
+  if p.looksStaged ~= 1 then M.stageLooks(p) end
   return p
 end
 
@@ -772,7 +773,7 @@ function M.hex(text)
 end
 
 --- Copy a PNG the modder picked into the mod (assets/pokedex/).
-function M.importArt(S, scope, piece, picked)
+function M.importArt(S, scope, piece, picked, stage)
   local IO = require("ModIO")
   local bytes, err = IO.readText(picked)
   if not bytes then return nil, err end
@@ -783,12 +784,122 @@ function M.importArt(S, scope, piece, picked)
   local rel = IO.uniqueAssetPath(S.path, "assets/pokedex/" .. name .. ".png")
   local saved, why = IO.writeText(S.path .. "/" .. rel, bytes)
   if not saved then return nil, why end
-  local lk = M.look(S.project, scope)
+  local lk = M.lookStage(S.project, scope, stage)
   lk.art[piece] = rel
   return rel
 end
 
-local function compileLook(lk)
+-- Before and after the National dex ------------------------------------------
+--
+-- Both games colour the Pokedex by whether the player has the National dex
+-- (FR/LG: Kanto's palette, then National's; R/S/E: Hoenn's, then National's).
+-- A look's colours and pictures are for before; `look.after` holds them for
+-- after (the National dex itself only has after):
+--   tint, tintAmount, swaps, art       as above, for after
+--   regional = true                    the dex's own (Kanto / Hoenn) colours
+--                                      underneath, not the game's National ones
+--   from = dex id                      the dex it was copied from (for the editor)
+--   game = true                        a dex's own: the game's National colours,
+--                                      not "Every dex"'s after
+-- No `after`: the game's National colours (a dex's own: "Every dex"'s after).
+
+M.STAGE_KEYS = { "tint", "tintAmount", "swaps", "art" }
+
+local function copyOf(v)
+  if type(v) ~= "table" then return v end
+  local out = {}
+  for k, x in pairs(v) do out[k] = copyOf(x) end
+  return out
+end
+
+--- Looks made before there were two stages kept their colours at both: they
+-- still do (their after is a copy). The National dex's colours were always
+-- after: they move there.
+function M.stageLooks(p)
+  p.looksStaged = 1
+  local function has(lk)
+    if type(lk) ~= "table" then return false end
+    for _, k in ipairs(M.STAGE_KEYS) do
+      local v = lk[k]
+      if v ~= nil and not (type(v) == "table" and next(v) == nil) then return true end
+    end
+    return false
+  end
+  local function keepBoth(lk)
+    if has(lk) and lk.after == nil then
+      local after = {}
+      for _, k in ipairs(M.STAGE_KEYS) do after[k] = copyOf(lk[k]) end
+      lk.after = after
+    end
+  end
+  keepBoth(p.look)
+  for _, d in ipairs(p.dexes or {}) do keepBoth(d.look) end
+  local nl = p.nationalLook
+  if has(nl) and nl.after == nil then
+    local after = {}
+    for _, k in ipairs(M.STAGE_KEYS) do after[k], nl[k] = nl[k], nil end
+    nl.after = after
+  end
+end
+
+--- The colours and pictures being edited: a look's before ("before") or its
+-- after ("after"). The National dex only has after.
+function M.lookStage(project, scope, stage)
+  local lk = M.look(project, scope)
+  if not lk then return nil end
+  if scope == "national" then stage = "after" end
+  if stage ~= "after" then return lk end
+  if type(lk.after) ~= "table" then lk.after = {} end
+  lk.after.art = type(lk.after.art) == "table" and lk.after.art or {}
+  return lk.after
+end
+
+--- A dex's colours and pictures before the National dex, with "Every dex"'s
+-- under them: what it looks like.
+function M.beforeOf(project, dexId)
+  local def = M.look(project, "default")
+  local own = dexId ~= "default" and M.look(project, dexId) or nil
+  local out = { art = {} }
+  for _, k in ipairs({ "tint", "tintAmount", "swaps" }) do
+    local v = own and own[k]
+    if v == nil or (type(v) == "table" and next(v) == nil) then v = def[k] end
+    out[k] = copyOf(v)
+  end
+  for _, src in ipairs({ def, own or {} }) do
+    for k, v in pairs(type(src.art) == "table" and src.art or {}) do out.art[k] = v end
+  end
+  return out
+end
+
+--- After the National dex, look like a dex does before it: its colours
+-- underneath, its tint, swaps and pictures.
+function M.copyStage(project, scope, fromId)
+  local lk = M.look(project, scope)
+  if not lk then return nil end
+  local after = M.beforeOf(project, fromId)
+  after.regional, after.from = true, fromId
+  lk.after = after
+  return after
+end
+
+--- After the National dex: the game's own National colours and pictures.
+function M.clearStage(project, scope)
+  local lk = M.look(project, scope)
+  if not lk then return nil end
+  lk.after = (scope ~= "default") and { game = true, art = {} } or nil
+  return lk.after
+end
+
+local compileLook
+local function compileStage(st)
+  if type(st) ~= "table" then return nil end
+  local out = compileLook(st)
+  out.regional = st.regional == true or nil
+  out.game = st.game == true or nil
+  return out
+end
+
+compileLook = function(lk)
   if type(lk) ~= "table" then return nil end
   local out = { words = {}, art = {}, swaps = {} }
   out.tint = M.hex(lk.tint)
@@ -807,6 +918,7 @@ local function compileLook(lk)
     if lk[t.key] ~= nil then out[t.key] = lk[t.key] end
   end
   if #out.swaps == 0 then out.swaps = nil end
+  if type(lk.after) == "table" then out.after = compileStage(lk.after) end
   return out
 end
 M.compileLook = compileLook
@@ -960,7 +1072,7 @@ function M.compile(project)
     nationalUnlock = p.nationalUnlock or "game", nationalFlag = tonumber(p.nationalFlag),
     nationalRules = rulesOf(p.nationalRules), rateDex = p.rateDex or "here", rateGame = p.rateGame ~= false,
     countsNational = p.countsNational ~= false,
-    look = compileLook(p.look), nationalLook = compileLook(p.nationalLook),
+    look = compileLook(p.look), nationalLook = compileLook(p.nationalLook), looksStaged = 1,
     pages = compilePages(p.pages), nationalPages = compilePages(p.nationalPages),
     dexes = {},
   }

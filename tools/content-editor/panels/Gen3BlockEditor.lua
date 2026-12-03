@@ -76,6 +76,81 @@ local function save(S, App, pair, mid, def, message)
   end
 end
 
+-- Sheet: every block as one PNG, out and back in ----------------------------
+
+-- Export writes the picture; Import reads an edited copy of it, says what it
+-- would change (and warns about colours), and changes nothing until Apply.
+local function drawSheetRow(S, App, pair, x, y, w)
+  local s = Kit.scale
+  local Sheet = require("Gen3BlockSheet")
+  local btnH = 24 * s
+  Kit.text("micro", "SHEET", x, y + 7 * s, PAL.caption)
+  if Kit.button(x + 46 * s, y, 104 * s, btnH, "Export PNG", { kind = "ghost", font = "small",
+      tooltip = "Save every block of this tileset as one picture, one 16x16 cell per block, in the mod's exports/tilesets folder" }) then
+    local folder, err = Sheet.export(S, pair)
+    S.status = folder and ("Exported %s.png to %s -- edit it, then Import edited PNG"):format(pair, folder)
+      or ("Could not export the sheet: " .. tostring(err))
+  end
+  if Kit.button(x + 156 * s, y, 150 * s, btnH, "Import edited PNG...", { kind = "accent", font = "small",
+      tooltip = "Read an exported sheet back after editing it: every block you changed is updated, and drawings in empty cells from block 640 become new blocks" }) then
+    App.pickFile("Import an edited tileset sheet", "PNG (*.png)|*.png", function(path)
+      S.g3Sheet = nil
+      local pic, err = Sheet.decode(require("ModIO").readText(path))
+      if not pic then S.status = err return end
+      local plan, why = Sheet.plan(S, pair, pic)
+      if not plan then S.status = why return end
+      if #plan.blocks == 0 then S.status = Sheet.describe(plan) return end
+      S.g3Sheet = { pair = pair, pic = pic, plan = plan,
+        name = tostring(path):match("([^/\\]+)$") or "picture" }
+      S.status = ("Read %s -- check the summary, then Apply"):format(S.g3Sheet.name)
+    end)
+  end
+  Kit.text("micro", "Edit the exported picture in any image editor and import it back.",
+    x + 316 * s, y + 7 * s, PAL.faint)
+  y = y + btnH + 8 * s
+
+  local st = S.g3Sheet
+  if not (st and st.pair == pair) then return y end
+  local plan = st.plan
+  Kit.text("small", ("%s: %s."):format(st.name, Sheet.describe(plan)), x, y, PAL.heading)
+  y = y + 18 * s
+  Kit.text("small", "Colour limit: every 8x8 tile keeps the palette it already uses (15 colours and see-through).",
+    x, y, PAL.yellow)
+  y = y + 18 * s
+  if plan.approx > 0 then
+    Kit.text("small", ("%d of %d changed pixels are colours their tile's palette doesn't have -- they take the nearest one.")
+      :format(plan.approx, plan.pixels), x, y, PAL.red)
+  else
+    Kit.text("small", ("All %d changed pixels are colours their tile's palette already has."):format(plan.pixels),
+      x, y, PAL.green)
+  end
+  y = y + 18 * s
+  if #plan.skipped > 0 then
+    Kit.text("small", ("%d cell%s below block 640 that this tileset doesn't use %s left alone (new blocks start at 640).")
+      :format(#plan.skipped, #plan.skipped == 1 and "" or "s", #plan.skipped == 1 and "is" or "are"), x, y, PAL.muted)
+    y = y + 18 * s
+  end
+  y = y + 4 * s
+  if Kit.button(x, y, 110 * s, btnH, "Apply", { kind = "good", font = "small",
+      tooltip = "Change the blocks. One Undo takes it all back" }) then
+    local done, err = Sheet.import(S, pair, st.pic)
+    S.g3Sheet = nil
+    if done then
+      App.markDirty()
+      S.g3BlockId, S.g3BlockSlot = done.blocks[1].mid, nil
+      S.status = ("Imported %s: %s"):format(st.name, Sheet.describe(done))
+        .. (done.approx > 0 and (" (%d pixels took the nearest colour)"):format(done.approx) or "")
+    else
+      S.status = tostring(err)
+    end
+  end
+  if Kit.button(x + 116 * s, y, 96 * s, btnH, "Cancel", { kind = "ghost", font = "small" }) then
+    S.g3Sheet = nil
+    S.status = "Import cancelled; nothing changed"
+  end
+  return y + btnH + 10 * s
+end
+
 -- Block strip --------------------------------------------------------------
 
 local function drawStrip(S, App, pair, ids, x, y, w)
@@ -149,6 +224,7 @@ local function drawStrip(S, App, pair, ids, x, y, w)
     startRow = startRow + 1
   end
   y = y + btnH + 8 * s
+  y = drawSheetRow(S, App, pair, x, y, w)
 
   local stripH = rowsShown * (thumb + gap)
   -- Where the strip is, so M.draw can hand it the wheel next frame before the

@@ -156,6 +156,26 @@ local function reload(p)
   end
 end
 
+--- Show the screens before or after the National dex ("before" / "after";
+-- nil: as the save says). Only the showcase save (Entries, Pages, UI): the
+-- test bench's follows its own rules.
+function M.setStage(p, stage)
+  if not p or p.error or not p.ready then return false end
+  stage = (stage == "before" or stage == "after") and stage or nil
+  p.stage = stage
+  local want = p.sessionKind == "show" and stage or nil
+  if p.stageOn == want then return false end
+  p.stageOn = want
+  if p.tools and type(p.tools.setStage) == "function" then
+    scoped(p, p.tools.setStage, want)
+  elseif p.sessionKind == "show" then
+    -- (the game's own dex: its National dex switch)
+    M.setNationalGame(p, want ~= "before")
+  end
+  reload(p)
+  return true
+end
+
 -- The game and the screens in use: a change of either starts it again.
 local function gameKey(S)
   local game = require("Generation").id(S)
@@ -743,6 +763,7 @@ local function build(S, p)
     quiet(require("src.core.game3.pokemon"), projectNames(S.project), S, p.pics)
     M.mendNational(require("src.core.game3.pokemon"), S.project)
     M.bridgeAssets(p)
+    M.ownTypeBadges(p, S.project)
     -- the project's own entries in place of the game's
     p.entryRows = M.entryRows(S)
     if p.family == "rse" then
@@ -760,6 +781,18 @@ local function build(S, p)
       if okD and type(Data) == "table" and pcall(Data.init) and type(Data._entries) == "table" then
         p.baseEntries = Data._entries
         Data._entries = M.mergeEntries(p.baseEntries, p.entryRows)
+      end
+      -- (the screen's colours ask "has the player the National dex?" with no
+      -- save named: in the game that is the save being played; here, the
+      -- preview's. Asked of nothing it said no: Kanto's colours, National's list)
+      if okD and type(Data) == "table" and type(Data.isNationalUnlocked) == "function" then
+        local unlocked = Data.isNationalUnlocked
+        Data.isNationalUnlocked = function(sess, dex, ...)
+          if sess == nil and type(p.session) == "table" then
+            return unlocked(p.session, dex or p.session.dex, ...)
+          end
+          return unlocked(sess, dex, ...)
+        end
       end
     end
     -- (words the screens ask for that this game's text hasn't got)
@@ -804,6 +837,69 @@ local function build(S, p)
   p._before, p._order = nil, nil
   if okRun ~= true then error("The Pokedex code did not start: " .. tostring(runErr), 0) end
   p.ready = true
+end
+
+-- The project's own types (No. 18 and up) on the badges, as the game draws
+-- them: the type's picture, else its name on a badge.
+function M.ownTypeBadges(p, project)
+  local types = type(project) == "table" and type(project.types) == "table" and project.types or {}
+  local byIndex = {}
+  for name, rec in pairs(types) do
+    if type(rec) == "table" and tonumber(rec.index) and tonumber(rec.index) >= 18 then
+      byIndex[tonumber(rec.index)] = { name = tostring(rec.name or name):upper(), image = rec.image }
+    end
+  end
+  local pics = {}
+  local function picture(rec)
+    if not (rec.image and p.path) then return nil end
+    if pics[rec.image] == nil then
+      pics[rec.image] = false
+      pcall(function()
+        local bytes = require("ModIO").readText(p.path .. "/" .. rec.image)
+        if bytes then
+          local img = love.graphics.newImage(love.filesystem.newFileData(bytes, rec.image))
+          img:setFilter("nearest", "nearest")
+          pics[rec.image] = img
+        end
+      end)
+    end
+    return pics[rec.image] or nil
+  end
+  local function own(id, x, y)
+    local rec = byIndex[tonumber(id) or -1]
+    if not rec then return false end
+    love.graphics.push("all")
+    local img = picture(rec)
+    if img then
+      love.graphics.setColor(1, 1, 1, 1)
+      love.graphics.draw(img, x, y, 0, 32 / img:getWidth(), 12 / img:getHeight())
+    else
+      love.graphics.setColor(0.64, 0.35, 0.65, 1)
+      love.graphics.rectangle("fill", x, y, 32, 12, 2, 2)
+      local okF, Font = pcall(require, "src.ui.game3.frlg_font")
+      if okF and type(Font) == "table" and type(Font.measure) == "function" then
+        local w = Font.measure(rec.name, { small = true })
+        local k = math.min(0.75, 28 / math.max(1, w))
+        love.graphics.translate(x + (32 - w * k) / 2, y + 1)
+        love.graphics.scale(k, k)
+        pcall(Font.draw, rec.name, 0, 0, { small = true, colors = Font.COLOR and Font.COLOR.WHITE })
+      end
+    end
+    love.graphics.pop()
+    return true
+  end
+  for _, name in ipairs({ "src.ui.game3.pokedex_chrome", "src.ui.game3.summary_chrome" }) do
+    local ok, Chrome = pcall(require, name)
+    if ok and type(Chrome) == "table" and type(Chrome.drawTypeBadge) == "function" then
+      local base = Chrome.drawTypeBadge
+      Chrome.drawTypeBadge = function(id, x, y, ...)
+        if own(id, x, y) then return end
+        local n = tonumber(id)
+        if n and (n < 0 or n > 17) then return end   -- (no such type: no badge)
+        return base(id, x, y, ...)
+      end
+    end
+  end
 end
 
 -- The game keeps what it has read of a game (its text, the dex's data and
@@ -858,6 +954,7 @@ function M.start(S, keep)
     p.trySession, p.standing, p.log, p.bag = old.trySession or old.session, old.standing, old.log, old.bag
     p.focused = old.focused
   end
+  local stage = type(old) == "table" and old.stage or nil
   p.cfg = M.config(S.project)
   p.bench = p.cfg or M.config(S.project, true)
   local list, tune = M.split(p.cfg)
@@ -882,6 +979,7 @@ function M.start(S, keep)
   end
   M.usePage(p, S.g3DexPage)
   M.open(p)
+  if stage then M.setStage(p, stage) end
   return p
 end
 
@@ -902,6 +1000,13 @@ function M.usePage(p, page)
     if p.tools then scoped(p, p.tools.checkFlags) end
   end
   p.entryFor, p.seenOnly, p.following = nil, nil, nil
+  -- (the stage picked shows on the showcase save only)
+  local stageWant = want == "show" and p.stage or nil
+  if p.stageOn ~= stageWant then
+    p.stageOn = stageWant
+    if p.tools and type(p.tools.setStage) == "function" then scoped(p, p.tools.setStage, stageWant)
+    elseif want == "show" then M.setNationalGame(p, stageWant ~= "before") end
+  end
   return true
 end
 
@@ -1588,6 +1693,22 @@ function M.drawScreen(S, App, x, y, w, h, opts)
     p = M.start(S, true)
   end
   hx = hx + 108 * s
+  -- before / after the National dex (the screens change colour with it)
+  if p.ready and not p.error and p.sessionKind == "show" then
+    local want = S.g3DexStage == "before" and "before" or "after"
+    if (p.stage or "after") ~= want then M.setStage(p, want) end
+    for _, v in ipairs({ { "before", "Before National" }, { "after", "After National" } }) do
+      local bw = (K.textWidth("micro", v[2]) or 90 * s) + 20 * s
+      if K.button(hx, y, bw, 26 * s, v[2], { kind = want == v[1] and "primary" or "ghost", font = "micro",
+          tooltip = v[1] == "before" and "Before the player has the National dex: the region's own colours"
+            or "Once the player has the National dex: the game switches to its National colours" }) then
+        S.g3DexStage = v[1]
+        M.setStage(p, v[1])
+      end
+      hx = hx + bw + 4 * s
+    end
+    hx = hx + 4 * s
+  end
   K.text("micro", K.ellipsize("micro", p.focused and M.KEY_HELP or "Click the screen to use the keyboard.",
     math.max(40 * s, x + math.max(cw, w) - hx)), hx, y + 6 * s, p.focused and PAL.green or PAL.muted)
   if p.error then

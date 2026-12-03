@@ -701,6 +701,122 @@ function M.otherTrainer(style, session)
   return ok
 end
 
+--- A local function inside a screen's own file, put in place of another
+-- (found through the closures that use it; the screen's file is not changed).
+-- `from` is the file the function comes from (its name, e.g. "rse/pokedex.lua").
+function M.replaceLocal(roots, name, from, make)
+  if type(debug) ~= "table" or type(debug.getupvalue) ~= "function" or type(debug.setupvalue) ~= "function" then return false end
+  local modules = {}
+  for _, t in pairs(package.loaded) do if type(t) == "table" then modules[t] = true end end
+  local seen, done = {}, false
+  local function ours(f)
+    local ok, info = pcall(debug.getinfo, f, "S")
+    return ok and type(info) == "table" and tostring(info.source or ""):find(from, 1, true) ~= nil
+  end
+  local visit
+  local function look(v, depth)
+    if done or depth > 12 or seen[v] then return end
+    if type(v) == "function" then
+      seen[v] = true
+      if ours(v) then visit(v, depth) end
+    elseif type(v) == "table" and not modules[v] then
+      seen[v] = true
+      for _, x in pairs(v) do
+        if type(x) == "function" then look(x, depth + 1) end
+        if done then return end
+      end
+    end
+  end
+  visit = function(f, depth)
+    local i = 1
+    while not done do
+      local n, v = debug.getupvalue(f, i)
+      if n == nil then break end
+      if n == name and type(v) == "function" then
+        local new = make(v)
+        if type(new) == "function" then
+          debug.setupvalue(f, i, new)
+          seen[new] = true
+          done = true
+        end
+        break
+      end
+      look(v, depth + 1)
+      i = i + 1
+    end
+  end
+  for _, root in ipairs(roots) do
+    if type(root) == "table" then
+      for _, v in pairs(root) do look(v, 0) end
+    else
+      look(root, 0)
+    end
+    if done then break end
+  end
+  return done
+end
+
+-- Wrappers put in place of a screen's local functions, by what they wrap.
+-- Kept where every copy of this file finds it (the preview loads it again
+-- each time it starts, and puts module tables back after): Lua's registry.
+local function wrappedTable()
+  local reg = type(debug) == "table" and type(debug.getregistry) == "function" and debug.getregistry() or nil
+  if type(reg) ~= "table" then
+    M._wrapped = M._wrapped or setmetatable({}, { __mode = "k" })
+    return M._wrapped
+  end
+  local all = rawget(reg, "gen3pokedex.wrapped")
+  if type(all) ~= "table" then
+    all = setmetatable({}, { __mode = "k" })
+    rawset(reg, "gen3pokedex.wrapped", all)
+  end
+  return all
+end
+function M.markWrapped(wrapper, name, orig) wrappedTable()[wrapper] = { name = name, orig = orig } end
+function M.unwrap(f, name)
+  local all = wrappedTable()
+  local guard = 0
+  while all[f] and all[f].name == name and guard < 50 do f = all[f].orig; guard = guard + 1 end
+  return f
+end
+
+--- R/S/E's list only ever shows its first 386 rows (the game's National dex):
+-- past that the rows and pictures are blank. A mod's dex goes further.
+M.RSE_ROWS = 386
+local unpack_ = table.unpack or unpack
+function M.rseListPast386(Pokedex)
+  if type(Pokedex) ~= "table" or Pokedex._dexPast386 then return Pokedex and Pokedex._dexPast386 or false end
+  -- (each looks the item up at a row it can reach: the first, holding the one past 386)
+  local function through(orig)
+    return function(s, a, b, ...)
+      local i = b == nil and a or b
+      local list = type(s) == "table" and s.list or nil
+      if type(i) == "number" and i >= M.RSE_ROWS and type(list) == "table" and type(list.items) == "table" and i < (tonumber(list.count) or 0) then
+        local first = list.items[0]
+        list.items[0] = list.items[i]
+        local res
+        if b == nil then res = { pcall(orig, s, 0, ...) } else res = { pcall(orig, s, a, 0, ...) } end
+        list.items[0] = first
+        if not res[1] then error(res[2], 0) end
+        return unpack_(res, 2)
+      end
+      return orig(s, a, b, ...)
+    end
+  end
+  -- (once only: the preview loads this file again each time it starts)
+  local mine = debug.getinfo(through(function() end), "S")
+  local function once(orig)
+    local info = debug.getinfo(orig, "S")
+    if info.source == mine.source and info.linedefined == mine.linedefined then return orig end
+    return through(orig)
+  end
+  local roots = { Pokedex }
+  local rows = M.replaceLocal(roots, "setRow", "rse/pokedex.lua", once)
+  local pics = M.replaceLocal(roots, "spriteDexNum", "rse/pokedex.lua", once)
+  Pokedex._dexPast386 = rows and pics
+  return Pokedex._dexPast386
+end
+
 --- After a catch the game shows its own "registered" screen: show the other
 -- family's instead (the one the mod's dex uses).
 function M.catchScreens(style)
@@ -882,34 +998,78 @@ function M.core(cfg, env)
   local LOOK_KEYS = { "tint", "tintAmount", "swaps", "art", "words", "digits", "numbers", "listBall", "listTypes",
     "entrySize", "entryFootprint" }
   local base = type(cfg.look) == "table" and cfg.look or {}
-  function C.look(d)
-    if d and d._look then return d._look end
+  -- the colours and pictures: a look's own (before the National dex) or its
+  -- `after` (once the player has it)
+  local STAGE = { tint = true, tintAmount = true, swaps = true, art = true }
+  --- Has the player the National dex? (the screens' colours change with it)
+  C.staged = cfg.looksStaged == 1
+  function C.afterNational()
+    if C.forceStage then return C.forceStage == "after" end
+    if #C.national.list > 0 then return C.unlocked(C.national) end
+    return env.nationalGame() == true
+  end
+  function C.look(d, after)
+    if after == nil then after = C.afterNational() end
+    if d and d.isNational then after = true end
+    local slot = after and 2 or 1
+    if d and type(d._look) == "table" and d._look[slot] then return d._look[slot] end
     local own = d and type(d.lookRaw) == "table" and d.lookRaw or {}
+    -- before: the look itself; after: its `after` (a dex's own with nothing
+    -- there: "Every dex"'s after; `game`: the game's National colours)
+    local ownS, baseS = own, base
+    if after and not C.staged then
+      -- (a mod saved before looks had two stages: the same look at both)
+    elseif after then
+      ownS = type(own.after) == "table" and own.after or nil
+      baseS = (ownS and ownS.game) and {} or (type(base.after) == "table" and base.after or {})
+      ownS = ownS or {}
+    end
     local out = {}
     for _, k in ipairs(LOOK_KEYS) do
-      local v = own[k]
-      if v == nil or (type(v) == "table" and next(v) == nil and k ~= "words" and k ~= "art") then v = base[k] end
+      local o, b = own, base
+      if STAGE[k] then o, b = ownS, baseS end
+      local v = o[k]
+      if v == nil or (type(v) == "table" and next(v) == nil and k ~= "words" and k ~= "art") then v = b[k] end
       out[k] = v
     end
     -- art and words merge piece by piece
     out.art, out.words = {}, {}
-    for _, src in ipairs({ base, own }) do
+    for _, src in ipairs({ baseS, ownS }) do
       for k, v in pairs(type(src.art) == "table" and src.art or {}) do out.art[k] = v end
+    end
+    for _, src in ipairs({ base, own }) do
       for k, v in pairs(type(src.words) == "table" and src.words or {}) do out.words[k] = v end
+    end
+    -- after, with a dex's own colours underneath (copied from a regional dex)
+    out.after = after
+    if after then
+      if ownS.regional ~= nil or ownS.game then out.regional = ownS.regional == true
+      else out.regional = baseS.regional == true end
     end
     out.digits = tonumber(out.digits) == 4 and 4 or 3
     out.tintAmount = math.max(0, math.min(100, tonumber(out.tintAmount) or 0))
     if type(out.tint) ~= "table" then out.tintAmount = 0 end
     out.swaps = type(out.swaps) == "table" and out.swaps or {}
     out.recolours = out.tintAmount > 0 or #out.swaps > 0
-    if d then d._look = out end
+    if d then
+      if type(d._look) ~= "table" then d._look = {} end
+      d._look[slot] = out
+    end
     return out
+  end
+  --- The editor's preview: show the screens before or after the National dex
+  -- whatever the save says (nil: as the save says).
+  function C.setStage(stage)
+    C.forceStage = (stage == "before" or stage == "after") and stage or nil
+    for _, d in ipairs(C.dexes) do d._look = nil end
+    C.national._look = nil
   end
 
   --- New looks and entry pages without starting over (the editor's preview:
   -- the dexes and their lists stay as they are).
   function C.retune(new)
     if type(new) ~= "table" then return end
+    C.staged = new.looksStaged == 1
     base = type(new.look) == "table" and new.look or {}
     pagesBase = type(new.pages) == "table" and new.pages or {}
     local raws = {}
@@ -976,6 +1136,7 @@ function M.core(cfg, env)
   function C.unlocked(d)
     if d.isNational then
       if #d.list == 0 then return false end
+      if C.forceStage then return C.forceStage == "after" end
       if d.unlock == "always" then return true end
       if d.unlock == "flag" then return d.flag ~= nil and env.flag(d.flag) == true end
       return env.nationalGame() == true
@@ -1303,7 +1464,10 @@ function M.install(mod, cfg)
   end
   if PokedexData and baseNational then
     PokedexData.isNationalUnlocked = function(sess, dex)
+      -- (the screen's colours, after the National dex, kept as the dex's own)
+      if St.paintRegional then return false end
       if St.gateOpen then return true end
+      if core.forceStage then return core.forceStage == "after" end
       -- the mod's own rule for the National list, when it has one
       if #core.national.list > 0 then return core.unlocked(core.national) end
       return baseNational(sess, dex)
@@ -1967,6 +2131,23 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc) {
         return fontDraw(text, ...)
       end
     end
+    -- A type the dex has no badge for (a mod's own, No. 18 and up): the
+    -- summary screen's badge, which mods draw their own types on
+    if okC and type(Chrome) == "table" and type(Chrome.drawTypeBadge) == "function" and not Chrome._dexOwnTypes then
+      Chrome._dexOwnTypes = true
+      local badge = Chrome.drawTypeBadge
+      Chrome.drawTypeBadge = function(id, x, y, ...)
+        local n = tonumber(id)
+        if n and (n < 0 or n > 17 or n % 1 ~= 0) then
+          local okS, Summary = pcall(require, "src.ui.game3.summary_chrome")
+          if okS and type(Summary) == "table" and type(Summary.drawTypeBadge) == "function" then
+            pcall(Summary.drawTypeBadge, id, x, y)
+          end
+          return
+        end
+        return badge(id, x, y, ...)
+      end
+    end
     -- what the list and the entry card show
     if okC and type(Chrome) == "table" then
       for name, field in pairs({ drawCaughtMarker = "listBall", drawTypeBadge = "listTypes", drawFootprint = "entryFootprint" }) do
@@ -1997,11 +2178,28 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc) {
       background("drawPaperBg", "frlg_contents")
       background("drawDataCardBg", "frlg_entry")
       background("drawAreaCardBg", "frlg_area")
+      -- after the National dex the screens take National's colours: a look
+      -- copied from a regional dex keeps Kanto's under it
+      local function regionalPaint(fn, ...)
+        if not (St.cur and look().regional) then return fn(...) end
+        St.paintRegional = true
+        local res = { pcall(fn, ...) }
+        St.paintRegional = false
+        if not res[1] then error(res[2], 0) end
+        return (table.unpack or unpack)(res, 2)
+      end
       local barsBase = Chrome.drawBars
       if type(barsBase) == "function" then
         Chrome.drawBars = function(...)
           if not (St.drawing and St.cur) then return barsBase(...) end
-          return recoloured(look(), barsBase, ...)
+          return recoloured(look(), regionalPaint, barsBase, ...)
+        end
+      end
+      local sheetBase = Chrome.cardSheet
+      if type(sheetBase) == "function" then
+        Chrome.cardSheet = function(...)
+          if not St.cur then return sheetBase(...) end
+          return regionalPaint(sheetBase, ...)
         end
       end
       -- the category icons (contents page) are recoloured copies
@@ -2091,6 +2289,22 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc) {
         and type(List.create) == "function" and type(List.counts) == "function") then return false end
     local okF, FrlgFont = pcall(require, "src.ui.game3.frlg_font")
     local okPal, Pal = pcall(require, "src.core.game3.pal_fade")
+    pcall(M.rseListPast386, Pokedex)
+    -- the screen's colours: Hoenn's, then National's once the player has the
+    -- National dex (the game keeps its own switch off for the mod's dexes, so
+    -- the mod says which); a look copied from a regional dex keeps Hoenn's
+    M.replaceLocal({ Pokedex }, "paletteSet", "rse/pokedex.lua", function(orig)
+      -- (the preview loads this file again each time: unwrap the last one's)
+      orig = M.unwrap(orig, "paletteSet")
+      local wrapper = function(s, ...)
+        local set = orig(s, ...)
+        if not (St.screen == "rse" and St.cur) or set == "searchResults" then return set end
+        local lk = look()
+        return (lk.after and not lk.regional) and "national" or "hoenn"
+      end
+      M.markWrapped(wrapper, "paletteSet", orig)
+      return wrapper
+    end)
 
     local function natOf(sp) return Pokemon.national(sp) end
     local function speciesOf(nat)
@@ -2971,6 +3185,7 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc) {
     end
     preview.tools = { core = core, state = St, saved = saved, rated = rated, choose = choose,
       retune = function(new) core.retune(new); forgetPages() end,
+      setStage = function(stage) core.setStage(stage); St.rseLook = nil; forgetPages() end,
       ratingMessage = ratingMessage, diplomaDex = diplomaDex, showDiploma = showDiploma,
       checkFlags = checkFlags, handOut = handOut, itemName = itemName }
   end
