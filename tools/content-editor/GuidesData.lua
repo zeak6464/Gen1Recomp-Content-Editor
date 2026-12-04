@@ -140,6 +140,18 @@ return {
       },
     },
     {
+      id = "block_sheet", category = "gen3", gen3 = true,
+      title = "Edit a whole tileset in an image editor",
+      summary = "Export a tileset's blocks as one PNG, redraw them in any image editor and import the picture back.",
+      steps = {
+        { "GFX > Blocks: pick a tileset and press Export PNG. The picture goes in the mod's exports/tilesets folder, one 16x16 cell per block.", go = { tab = "gfx", set = { g3GfxMode = "blocks" } } },
+        { "Edit it in your image editor. Keep the picture's width; make it taller to draw new blocks in the empty cells from block 640." },
+        { "Press Import edited PNG and choose the file. The summary lists what changed -- nothing is applied yet." },
+        { "Colours: every 8x8 tile keeps the palette it already uses (15 colours). Colours outside it become the nearest one, and the summary counts those pixels." },
+        { "Press Apply. Only your changed pixels are saved in the mod; one Undo takes the import back." },
+      },
+    },
+    {
       id = "new_map", category = "maps",
       title = "Make a new map",
       summary = "Create a map, paint it and set how it's walked on.",

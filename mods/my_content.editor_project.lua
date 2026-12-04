@@ -5,9 +5,6 @@ return (function()
   p.aiClasses = (function() return 
 {}
   end)()
-  p.apricorns = (function() return 
-{}
-  end)()
   p.audio = (function() return 
 {}
   end)()
@@ -17,19 +14,10 @@ return (function()
   p.battle_anims = (function() return 
 {}
   end)()
-  p.battle_sprite_scales = (function() return 
-{}
-  end)()
   p.boot = (function() return 
 {}
   end)()
-  p.breeding = (function() return 
-{}
-  end)()
   p.constants = (function() return 
-{}
-  end)()
-  p.credits = (function() return 
 {}
   end)()
   p.deleted = (function() return 
@@ -42,19 +30,10 @@ return (function()
   p.diploma = (function() return 
 {}
   end)()
-  p.encounters = (function() return 
-{}
-  end)()
   p.eventFlags = (function() return 
 {}
   end)()
-  p.fishGroups = (function() return 
-{}
-  end)()
   p.fishing = (function() return 
-{}
-  end)()
-  p.flyPoints = (function() return 
 {}
   end)()
   p.flyWarps = (function() return 
@@ -72,61 +51,12 @@ return (function()
 }
   end)()
   p.gen3 = (function() return 
-{
-  encounters = {},
-  items = {},
-  maps = {},
-  moves = {},
-  pokemon = {},
-  text = {},
-  trainers = {},
-}
-  end)()
-  p.gen3ContentWorkspaces = (function() return 
-{
-  encounters = true,
-  items = true,
-  moves = true,
-  pokemon = true,
-  text = true,
-  trainers = true,
-}
+{}
   end)()
   p.gen3Exact = (function() return 
-{
-  encounters = {},
-  items = {},
-  maps = {},
-  moves = {},
-  pokemon = {},
-  text = {},
-  trainers = {},
-}
-  end)()
-  p.gen3Layered = (function()
-    local t = {}
-    return t
+{}
   end)()
   p.gen3Modes = (function() return 
-{
-  encounters = {},
-  items = {},
-  moves = {},
-  pokemon = {},
-  text = {},
-  trainers = {},
-}
-  end)()
-  p.gen3TileAnimations = (function() return 
-{}
-  end)()
-  p.gen3TileSources = (function() return 
-{}
-  end)()
-  p.gen3Workspace = (function() return 
-1
-  end)()
-  p.gen3WorkspaceMaps = (function() return 
 {}
   end)()
   p.hiddenItems = (function() return 
@@ -184,9 +114,6 @@ return (function()
   p.menuGfx = (function() return 
 {}
   end)()
-  p.minigames = (function() return 
-{}
-  end)()
   p.moveEffects = (function() return 
 {}
   end)()
@@ -211,13 +138,7 @@ return (function()
   p.nextWarpNode = (function() return 
 1
   end)()
-  p.oakSpeech = (function() return 
-{}
-  end)()
   p.palettes = (function() return 
-{}
-  end)()
-  p.phoneContacts = (function() return 
 {}
   end)()
   p.playerPics = (function() return 
@@ -235,22 +156,10 @@ return (function()
   p.profile = (function() return 
 "content"
   end)()
-  p.radio_channels = (function() return 
-{}
-  end)()
-  p.rocks = (function() return 
-{}
-  end)()
-  p.rulesets = (function() return 
-{}
-  end)()
   p.runtimeTileAnims = (function() return 
 {}
   end)()
   p.scriptSteps = (function() return 
-{}
-  end)()
-  p.scripts = (function() return 
 {}
   end)()
   p.specialEncounters = (function() return 
@@ -260,9 +169,6 @@ return (function()
 {}
   end)()
   p.starterRemap = (function() return 
-{}
-  end)()
-  p.statuses = (function() return 
 {}
   end)()
   p.strings = (function() return 
@@ -300,15 +206,6 @@ return (function()
 {}
   end)()
   p.trainers = (function() return 
-{}
-  end)()
-  p.transitions = (function() return 
-{}
-  end)()
-  p.treeSets = (function() return 
-{}
-  end)()
-  p.trees = (function() return 
 {}
   end)()
   p.type_foresight = (function() return 

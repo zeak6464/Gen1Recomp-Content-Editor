@@ -32,6 +32,7 @@ end
 function M.emit(p,encode,out)
   require("Gen3TeachyTv").emit(p,encode,out)
   require("Gen3Banners").emit(p,encode,out)
+  require("Gen3Footprints").emit(p,encode,out)
   if not M.used(p) then return end
   local frameAssets={}
   for path,asset in pairs(p.gen3Assets or {}) do

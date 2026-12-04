@@ -155,6 +155,12 @@ M.source=[=[
     Chrome._editorCustomTypes=true;local base=Chrome.drawTypeBadge
     Chrome.drawTypeBadge=function(...) return Runtime.call("editor.gen3.types.badge",base,...) end
   end
+  -- (FireRed / LeafGreen's Pokedex draws its own badges: the same for those)
+  local okDex,DexChrome=pcall(require,"src.ui.game3.pokedex_chrome")
+  if okDex and type(DexChrome)=="table" and type(DexChrome.drawTypeBadge)=="function" and not DexChrome._editorCustomTypes then
+    DexChrome._editorCustomTypes=true;local base=DexChrome.drawTypeBadge
+    DexChrome.drawTypeBadge=function(...) return Runtime.call("editor.gen3.types.badge",base,...) end
+  end
   mod.hooks:wrap("editor.gen3.types.badge",function(proceed,id,x,y)
     local index=tonumber(id) or typeIds[id]
     local rec=index and workbench.types[typeNames[index]]

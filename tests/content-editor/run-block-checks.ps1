@@ -14,6 +14,8 @@ try {
   $env:POKEPORT_VERSION = $Game
   & './tools/tooling/luajit/luajit.exe' 'tests/content-editor/test_gen3_blocks.lua'
   if ($LASTEXITCODE -ne 0) { throw 'Block data tests failed' }
+  & './tools/tooling/luajit/luajit.exe' 'tests/content-editor/test_gen3_block_sheet.lua'
+  if ($LASTEXITCODE -ne 0) { throw 'Block sheet tests failed' }
   $result = Join-Path $PSScriptRoot 'blocks-smoke/result.txt'
   Set-Content -LiteralPath $result -Value 'RUNNING'
   $process = Start-Process -FilePath (Join-Path $workspace 'love/love.exe') -ArgumentList 'tests/content-editor/blocks-smoke' -WindowStyle Hidden -PassThru
