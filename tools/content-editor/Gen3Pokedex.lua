@@ -973,7 +973,6 @@ M.PAGE_WORDS = {
   { key = "titleForms", label = "Forms title", hint = "FORMS" },
   { key = "titleWhere", label = "Where to find title", hint = "WHERE TO FIND" },
   { key = "whereNone", label = "Not in the wild", hint = "NOT FOUND IN THE WILD" },
-  { key = "pagesHint", label = "How to open them", games = "R/S/E", hint = "SELECT: MORE" },
 }
 
 -- A scope's page settings (scope "default", "national" or a dex id)

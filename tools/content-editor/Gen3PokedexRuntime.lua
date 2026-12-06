@@ -2508,24 +2508,6 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc) {
       return frame(s, inp)
     end
 
-    -- which dex is open (the game's screen has no room of its own for it)
-    if type(Pokedex.draw) == "function" and okF and type(FrlgFont) == "table" and type(FrlgFont.draw) == "function" then
-      local draw = Pokedex.draw
-      Pokedex.draw = function(s, ...)
-        draw(s, ...)
-        if not (St.screen == "rse" and St.cur and type(s) == "table" and s.shown and not s.isSearchResults and not s.caught
-            and (s.fn == "mainInput" or s.fn == "waitScroll" or s.fn == "startMenu")) then return end
-        local text = upper(St.cur.name)
-        if #St.avail > 1 then text = "L< " .. text .. " >R" end
-        local w = (type(FrlgFont.measure) == "function" and FrlgFont.measure(text)) or (#text * 6)
-        love.graphics.push("all")
-        love.graphics.setColor(0, 0, 0, 0.6)
-        love.graphics.rectangle("fill", 2, 145, w + 8, 14, 3, 3)
-        love.graphics.setColor(1, 1, 1, 1)
-        pcall(FrlgFont.draw, text, 6, 146, { colors = { fg = { 1, 1, 1, 1 }, shadow = { 0.25, 0.25, 0.25, 1 } } })
-        love.graphics.pop()
-      end
-    end
     -- ---- looks on the R/S/E screen ----
     local okG, Gfx = pcall(require, "src.ui.game3.rse.pokedex_gfx")
     if okG and type(Gfx) == "table" and type(Gfx.bgPalette) == "function" then
@@ -2721,15 +2703,9 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc) {
         local res = { drawWithPages(s, ...) }
         if St.screen == "rse" and St.cur and type(s) == "table" and s.shown then
           love.graphics.push("all")
-          if s.dexPages then
-            pcall(drawPages, s)
-          elseif s.fn == "infoInput" and s.page == PAGE.INFO and core.pagesOf(St.cur).on.hint then
-            local sp = infoSpecies(s)
-            if sp and #entryPages(St.cur, sp) > 0 then
-              local words = core.pagesOf(St.cur).words
-              pcall(pill, words.pagesHint or M.PAGE_WORDS.pagesHint, -1, 145)
-            end
-          end
+          -- (nothing of the mod's is drawn over the game's own list or entry
+          -- screens: L / R and SELECT work without a label)
+          if s.dexPages then pcall(drawPages, s) end
           love.graphics.pop()
         end
         return (table.unpack or unpack)(res)
