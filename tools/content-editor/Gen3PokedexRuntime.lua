@@ -2643,6 +2643,8 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc) {
     if type(drawBase) == "function" then
       Pokedex.draw = function(s, ...)
         if not (St.screen == "rse" and St.cur and type(s) == "table") then return drawBase(s, ...) end
+        -- (again here: whatever steps the screen, what is drawn has its rows)
+        pcall(past386, s)
         local lk = look()
         if St.rseLook ~= lk and okG and type(Gfx.resetSprites) == "function" then
           St.rseLook = lk
