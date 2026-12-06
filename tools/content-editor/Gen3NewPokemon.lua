@@ -24,9 +24,13 @@ function M.compile(project)
       byId[id] = tonumber(rec.index)
       national[tonumber(rec.index)] = tonumber(rec.dex)
       local dex = rec.dexEntry or {}
+      -- (the entry's text: this row replaces the game's whole row for the
+      -- species, so it has to carry the text too, or the entry reads blank)
+      local text = (project.gen3DexText or {})[tonumber(rec.index)]
+      if type(text) ~= "string" then text = "" end
       entries[tonumber(rec.index)] = {
         category = dex.kind or "???", height = dex.height or 0,
-        weight = dex.weight or 0, description = "", description2 = "",
+        weight = dex.weight or 0, description = text, description2 = text,
         pokemonScale = 256, pokemonOffset = 0,
         trainerScale = 256, trainerOffset = 0,
       }
