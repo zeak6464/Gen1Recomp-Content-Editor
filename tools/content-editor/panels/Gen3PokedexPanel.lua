@@ -1242,7 +1242,7 @@ function M.drawPages(S, App, x, y, w, h, id, national, dirty)
       end)
   end
 
-  -- wording and the R/S/E hint
+  -- wording
   local words = countSet(pg.words)
   fy = group(S, "pages.words", x, fy, w, "Words", words == 0 and (own and "the default's" or "as usual") or (words .. " changed"), false,
     function(gx, gy, gw)
@@ -1256,15 +1256,6 @@ function M.drawPages(S, App, x, y, w, h, id, national, dirty)
           if v ~= (pg.words[wd.key] or "") then pg.words[wd.key] = v ~= "" and v or nil; dirty() end
           gy = gy + 30 * s
         end
-      end
-      if fam == "rse" then
-        local hintOn, hintInherited = pageOn("hint")
-        K.text("micro", "The hint on the INFO page", gx, gy + 6 * s, PAL.text)
-        if K.button(gx + 250 * s, gy, 150 * s, 26 * s, (hintOn and "Shown" or "Off") .. (own and hintInherited and " (default)" or ""),
-            { kind = hintInherited and "ghost" or "primary", font = "micro" }) then
-          flip("hint", hintOn, hintInherited)
-        end
-        gy = gy + 30 * s
       end
       return gy
     end)

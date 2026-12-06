@@ -161,6 +161,153 @@ M.source=[=[
     DexChrome._editorCustomTypes=true;local base=DexChrome.drawTypeBadge
     DexChrome.drawTypeBadge=function(...) return Runtime.call("editor.gen3.types.badge",base,...) end
   end
+  -- Ruby / Sapphire / Emerald draw type icons off sheets where the frames after
+  -- the 18 types are something else (the contest categories on the summary
+  -- screen: a mod's 19th type came out as COOL). Those screens' icon code can't
+  -- be reached from a mod, so the mod's own types are drawn over the icons once
+  -- the screen has drawn them.
+  local function ownType(id)
+    local index=tonumber(id) or typeIds[id]
+    local rec=index and workbench.types[typeNames[index]]
+    if rec and (rec.image or index>=18) then return rec,index end
+  end
+  -- (h: the game's icon height there; shade: 0..1 of the screen's fade to black)
+  local function ownIcon(id,x,y,h,shade)
+    local rec,index=ownType(id)
+    if not rec then return false end
+    love.graphics.push("all");love.graphics.setColor(1,1,1,1)
+    local drawn=false
+    if rec.image then
+      local ok,image=pcall(mod.assets.image,mod.assets,rec.image)
+      if ok and image then
+        image:setFilter("nearest","nearest")
+        love.graphics.draw(image,x,y,0,32/image:getWidth(),h/image:getHeight());drawn=true
+      end
+    end
+    if not drawn then
+      local Font=require("src.ui.game3.frlg_font");local label=(rec.name or typeNames[index]):upper()
+      local width=Font.measure(label,{small=true});local scale=math.min(.75,28/math.max(1,width))
+      love.graphics.setColor(.64,.35,.65,1);love.graphics.rectangle("fill",x,y,32,h,2,2)
+      love.graphics.push();love.graphics.translate(x+(32-width*scale)/2,y+(h-10)/2);love.graphics.scale(scale,scale)
+      Font.draw(label,0,0,{small=true,colors=Font.COLOR.WHITE});love.graphics.pop()
+    end
+    if shade and shade>0 then love.graphics.setColor(0,0,0,math.min(1,shade));love.graphics.rectangle("fill",x,y,32,h) end
+    love.graphics.pop()
+    return true
+  end
+  local function moveType(e)
+    local Pokemon=require("src.core.game3.pokemon")
+    local id=type(e)=="table" and (e.id or e.move or e.moveId) or e
+    if type(id)=="string" and not tonumber(id) and Pokemon.battleMoveId then id=Pokemon.battleMoveId(id) end
+    id=tonumber(id)
+    local def=id and id>0 and Pokemon.battleMove(id)
+    return type(def)=="table" and def.type or nil
+  end
+  -- Emerald's summary screen (icons 32 x 14 in a 32 x 16 frame): the Pokemon's
+  -- types on the INFO page, each move's on the BATTLE MOVES page.
+  local okRs,RseSummary=pcall(require,"src.ui.game3.rse.summary_menu")
+  if okRs and type(RseSummary)=="table" and type(RseSummary.draw)=="function" and not RseSummary._editorCustomTypes then
+    RseSummary._editorCustomTypes=true;local rseDraw=RseSummary.draw
+    local function ownTypes(Sm)
+      Sm=Sm or require("src.ui.game3.summary_menu")
+      if not Sm.open then return end
+      local mon=Sm._party and Sm._party[Sm._cursor]
+      if not mon then return end
+      local page,egg=RseSummary.page(Sm)
+      if page==RseSummary.PAGE.INFO and not egg then
+        local Pokemon=require("src.core.game3.pokemon")
+        local types=Pokemon.types(Pokemon.speciesOf(mon)) or {}
+        local t1,t2=types[1] or types.type1,types[2] or types.type2
+        if t1 then ownIcon(t1,120,49,14) end
+        if t2 and t2~=t1 then ownIcon(t2,160,49,14) end
+      elseif page==RseSummary.PAGE.BATTLE_MOVES then
+        for i=1,4 do
+          local t=mon.moves and mon.moves[i] and moveType(mon.moves[i])
+          if t then ownIcon(t,85,33+(i-1)*16,14) end
+        end
+        if Sm._mode=="select_move" and Sm._moveToLearn then
+          local t=moveType(Sm._moveToLearn)
+          if t then ownIcon(t,85,33+4*16,14) end
+        end
+      end
+    end
+    RseSummary.draw=function(Sm,...)
+      local res={rseDraw(Sm,...)}
+      pcall(ownTypes,Sm)
+      return unpack(res)
+    end
+  end
+  -- Ruby / Sapphire have a summary screen of their own (the same sheet; the
+  -- screen fades itself, so the icons take the fade too).
+  local okRuby,RubySummary=pcall(require,"src.ui.game3.rs.summary_menu")
+  if okRuby and type(RubySummary)=="table" and type(RubySummary.draw)=="function" and not RubySummary._editorCustomTypes then
+    RubySummary._editorCustomTypes=true;local rubyDraw=RubySummary.draw
+    local function ownTypes()
+      local S=RubySummary
+      if not (S.open and S._bodyReady) then return end
+      local mon=S._loaded or (S._party and S._party[S._cursor])
+      if not mon then return end
+      local Pokemon=require("src.core.game3.pokemon")
+      local shade=0
+      if S._hardwareY then shade=S._hardwareY/16
+      elseif S._pal then
+        local okK,Kit=pcall(require,"src.ui.game3.rse.scene_kit")
+        local okY,y=pcall(function() return Kit.fadeY(S._pal) end)
+        if okK and okY and tonumber(y) then shade=y/16 end
+      end
+      if S._page==0 then
+        if Pokemon.isEgg(mon) then return end
+        local types=Pokemon.types(Pokemon.speciesOf(mon)) or {}
+        if types[1] then ownIcon(types[1],120,49,14,shade) end
+        if types[2] and types[1]~=types[2] then ownIcon(types[2],160,49,14,shade) end
+      elseif S._page==2 then
+        for i=0,(S._state~="normal") and 4 or 3 do
+          local id=i==4 and S._moveToLearn or Pokemon.moveIdAt(mon,i+1) or 0
+          local t=moveType(id)
+          if t then ownIcon(t,87,33+i*16,14,shade) end
+        end
+      end
+    end
+    RubySummary.draw=function(...)
+      local res={rubyDraw(...)}
+      pcall(ownTypes)
+      return unpack(res)
+    end
+  end
+  -- Emerald's bag, a TM's or HM's info: the move's type is icon "type + 1" of a
+  -- sheet where the icons after the 18 types are the TYPE / POWER / ACCURACY /
+  -- PP labels (a mod's 19th type came out as the word TYPE).
+  local okBag,BagChrome=pcall(require,"src.ui.game3.rse.bag_chrome")
+  if okBag and type(BagChrome)=="table" and type(BagChrome.drawMenuInfoIcon)=="function" and not BagChrome._editorCustomTypes then
+    BagChrome._editorCustomTypes=true;local bagIcon=BagChrome.drawMenuInfoIcon
+    BagChrome.drawMenuInfoIcon=function(iconId,x,y,...)
+      -- (the type's place on that page: the labels are drawn at x 8)
+      if x==56 and y==104 and tonumber(iconId) and ownType(iconId-1) then
+        -- (32 x 12, the size of the game's own icons on this page)
+        local ok,did=pcall(ownIcon,iconId-1,x,y,12)
+        if ok and did then return true end
+      end
+      return bagIcon(iconId,x,y,...)
+    end
+  end
+  -- Ruby / Sapphire's move relearner reads type names straight from the
+  -- game's own list and stops on a type that isn't in it.
+  local okKit,SceneKit=pcall(require,"src.ui.game3.rse.scene_kit")
+  if okKit and type(SceneKit)=="table" and type(SceneKit.loadLua)=="function" and not SceneKit._editorCustomTypes then
+    SceneKit._editorCustomTypes=true;local loadLua=SceneKit.loadLua
+    SceneKit.loadLua=function(path,...)
+      local pack,why=loadLua(path,...)
+      if path=="data/generated/gba/pokemon/type_names.lua" and type(pack)=="table" then
+        local names=setmetatable({},{__index=pack})
+        for index,name in pairs(typeNames) do
+          local rec=workbench.types[name]
+          if rec and (rec.name or pack[index]==nil) then names[index]=tostring(rec.name or name):upper() end
+        end
+        return names
+      end
+      return pack,why
+    end
+  end
   mod.hooks:wrap("editor.gen3.types.badge",function(proceed,id,x,y)
     local index=tonumber(id) or typeIds[id]
     local rec=index and workbench.types[typeNames[index]]

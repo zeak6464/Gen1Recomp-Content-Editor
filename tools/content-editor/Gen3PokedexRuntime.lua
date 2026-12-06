@@ -701,121 +701,19 @@ function M.otherTrainer(style, session)
   return ok
 end
 
---- A local function inside a screen's own file, put in place of another
--- (found through the closures that use it; the screen's file is not changed).
--- `from` is the file the function comes from (its name, e.g. "rse/pokedex.lua").
-function M.replaceLocal(roots, name, from, make)
-  if type(debug) ~= "table" or type(debug.getupvalue) ~= "function" or type(debug.setupvalue) ~= "function" then return false end
-  local modules = {}
-  for _, t in pairs(package.loaded) do if type(t) == "table" then modules[t] = true end end
-  local seen, done = {}, false
-  local function ours(f)
-    local ok, info = pcall(debug.getinfo, f, "S")
-    return ok and type(info) == "table" and tostring(info.source or ""):find(from, 1, true) ~= nil
-  end
-  local visit
-  local function look(v, depth)
-    if done or depth > 12 or seen[v] then return end
-    if type(v) == "function" then
-      seen[v] = true
-      if ours(v) then visit(v, depth) end
-    elseif type(v) == "table" and not modules[v] then
-      seen[v] = true
-      for _, x in pairs(v) do
-        if type(x) == "function" then look(x, depth + 1) end
-        if done then return end
-      end
-    end
-  end
-  visit = function(f, depth)
-    local i = 1
-    while not done do
-      local n, v = debug.getupvalue(f, i)
-      if n == nil then break end
-      if n == name and type(v) == "function" then
-        local new = make(v)
-        if type(new) == "function" then
-          debug.setupvalue(f, i, new)
-          seen[new] = true
-          done = true
-        end
-        break
-      end
-      look(v, depth + 1)
-      i = i + 1
-    end
-  end
-  for _, root in ipairs(roots) do
-    if type(root) == "table" then
-      for _, v in pairs(root) do look(v, 0) end
-    else
-      look(root, 0)
-    end
-    if done then break end
-  end
-  return done
+-- (A mod's code runs in the game's sandbox: no debug library and no
+-- package.loaded. Everything here goes through require and the screens' own
+-- module tables and state.)
+local LOADED = (type(package) == "table" and type(package.loaded) == "table") and package.loaded or {}
+local function loadedModule(name)
+  local t = LOADED[name]
+  if type(t) == "table" then return t end
+  return nil
 end
 
--- Wrappers put in place of a screen's local functions, by what they wrap.
--- Kept where every copy of this file finds it (the preview loads it again
--- each time it starts, and puts module tables back after): Lua's registry.
-local function wrappedTable()
-  local reg = type(debug) == "table" and type(debug.getregistry) == "function" and debug.getregistry() or nil
-  if type(reg) ~= "table" then
-    M._wrapped = M._wrapped or setmetatable({}, { __mode = "k" })
-    return M._wrapped
-  end
-  local all = rawget(reg, "gen3pokedex.wrapped")
-  if type(all) ~= "table" then
-    all = setmetatable({}, { __mode = "k" })
-    rawset(reg, "gen3pokedex.wrapped", all)
-  end
-  return all
-end
-function M.markWrapped(wrapper, name, orig) wrappedTable()[wrapper] = { name = name, orig = orig } end
-function M.unwrap(f, name)
-  local all = wrappedTable()
-  local guard = 0
-  while all[f] and all[f].name == name and guard < 50 do f = all[f].orig; guard = guard + 1 end
-  return f
-end
-
---- R/S/E's list only ever shows its first 386 rows (the game's National dex):
--- past that the rows and pictures are blank. A mod's dex goes further.
+--- R/S/E's list only ever draws its first 386 rows (the game's National dex
+-- ends there): past that the rows and pictures are blank.
 M.RSE_ROWS = 386
-local unpack_ = table.unpack or unpack
-function M.rseListPast386(Pokedex)
-  if type(Pokedex) ~= "table" or Pokedex._dexPast386 then return Pokedex and Pokedex._dexPast386 or false end
-  -- (each looks the item up at a row it can reach: the first, holding the one past 386)
-  local function through(orig)
-    return function(s, a, b, ...)
-      local i = b == nil and a or b
-      local list = type(s) == "table" and s.list or nil
-      if type(i) == "number" and i >= M.RSE_ROWS and type(list) == "table" and type(list.items) == "table" and i < (tonumber(list.count) or 0) then
-        local first = list.items[0]
-        list.items[0] = list.items[i]
-        local res
-        if b == nil then res = { pcall(orig, s, 0, ...) } else res = { pcall(orig, s, a, 0, ...) } end
-        list.items[0] = first
-        if not res[1] then error(res[2], 0) end
-        return unpack_(res, 2)
-      end
-      return orig(s, a, b, ...)
-    end
-  end
-  -- (once only: the preview loads this file again each time it starts)
-  local mine = debug.getinfo(through(function() end), "S")
-  local function once(orig)
-    local info = debug.getinfo(orig, "S")
-    if info.source == mine.source and info.linedefined == mine.linedefined then return orig end
-    return through(orig)
-  end
-  local roots = { Pokedex }
-  local rows = M.replaceLocal(roots, "setRow", "rse/pokedex.lua", once)
-  local pics = M.replaceLocal(roots, "spriteDexNum", "rse/pokedex.lua", once)
-  Pokedex._dexPast386 = rows and pics
-  return Pokedex._dexPast386
-end
 
 --- After a catch the game shows its own "registered" screen: show the other
 -- family's instead (the one the mod's dex uses).
@@ -825,7 +723,11 @@ function M.catchScreens(style)
   if not (okF and okR and type(Fr) == "table" and type(Rse) == "table") then return false end
   if type(Fr.showRegistration) ~= "function" or type(Rse.showCaughtMon) ~= "function" then return false end
   local function battle()
-    return package.loaded["src.core.game3.battle"] or package.loaded["src.core.game3.battle.init"]
+    local B = loadedModule("src.core.game3.battle.init") or loadedModule("src.core.game3.battle")
+    if B then return B end
+    -- (a catch has just happened: the battle is loaded)
+    local ok, mod = pcall(require, "src.core.game3.battle")
+    return ok and type(mod) == "table" and mod or nil
   end
   if style == "rse" and not Fr._dexCatchScreens then
     -- a FireRed / LeafGreen game, R/S/E's screen
@@ -1323,7 +1225,7 @@ function M.install(mod, cfg)
       local okS, s = pcall(Field.getSession)
       if okS and type(s) == "table" then return s end
     end
-    local Runtime = package.loaded["src.core.game3.runtime"]
+    local Runtime = loadedModule("src.core.game3.runtime")
     if type(Runtime) == "table" and type(Runtime.getSession) == "function" then
       local okS, s = pcall(Runtime.getSession)
       if okS and type(s) == "table" then return s end
@@ -1350,7 +1252,7 @@ function M.install(mod, cfg)
     local okF, Flags = pcall(require, "src.core.game3.scripting.flags")
     if not (okF and type(Flags) == "table" and type(Flags.getFlag) == "function") then return false end
     local s = session()
-    local Space = package.loaded["src.core.game3.scripting.space"]
+    local Space = loadedModule("src.core.game3.scripting.space")
     local store = (s and s.store) or (type(Space) == "table" and Space.store) or s
     if not store then return false end
     local ok, on = pcall(Flags.getFlag, store, nil, id)
@@ -1358,7 +1260,7 @@ function M.install(mod, cfg)
   end
   local function flagStore()
     local s = session()
-    local Space = package.loaded["src.core.game3.scripting.space"]
+    local Space = loadedModule("src.core.game3.scripting.space")
     return (s and s.store) or (type(Space) == "table" and Space.store) or s
   end
   local function setFlag(id)
@@ -1370,7 +1272,7 @@ function M.install(mod, cfg)
   end
   local function currentMap()
     if St.mapId then return St.mapId end
-    local Map = package.loaded["src.core.game3.map"]
+    local Map = loadedModule("src.core.game3.map")
     return type(Map) == "table" and Map.current or nil
   end
 
@@ -2289,22 +2191,20 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc) {
         and type(List.create) == "function" and type(List.counts) == "function") then return false end
     local okF, FrlgFont = pcall(require, "src.ui.game3.frlg_font")
     local okPal, Pal = pcall(require, "src.core.game3.pal_fade")
-    pcall(M.rseListPast386, Pokedex)
-    -- the screen's colours: Hoenn's, then National's once the player has the
-    -- National dex (the game keeps its own switch off for the mod's dexes, so
-    -- the mod says which); a look copied from a regional dex keeps Hoenn's
-    M.replaceLocal({ Pokedex }, "paletteSet", "rse/pokedex.lua", function(orig)
-      -- (the preview loads this file again each time: unwrap the last one's)
-      orig = M.unwrap(orig, "paletteSet")
-      local wrapper = function(s, ...)
-        local set = orig(s, ...)
-        if not (St.screen == "rse" and St.cur) or set == "searchResults" then return set end
-        local lk = look()
-        return (lk.after and not lk.regional) and "national" or "hoenn"
+
+    -- (search only looks through as many rows as the game's National dex has)
+    if type(List.search) == "function" then
+      local search = List.search
+      List.search = function(ctx, ...)
+        if not (St.screen == "rse" and St.cur and type(ctx) == "table") then return search(ctx, ...) end
+        local keep = ctx.nationalCount
+        ctx.nationalCount = math.max(tonumber(keep) or 0, #(St.cur.list or {}), M.RSE_ROWS)
+        local res = { pcall(search, ctx, ...) }
+        ctx.nationalCount = keep
+        if not res[1] then error(res[2], 0) end
+        return res[2]
       end
-      M.markWrapped(wrapper, "paletteSet", orig)
-      return wrapper
-    end)
+    end
 
     local function natOf(sp) return Pokemon.national(sp) end
     local function speciesOf(nat)
@@ -2437,7 +2337,102 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc) {
       local info = type(s.info) == "table" and s.info or nil
       return info and info.dexNum and speciesOf(info.dexNum) or nil
     end
-    local frame = Pokedex.frame
+    -- The screen leaves rows and pictures past its 386th blank. They are put
+    -- in after each step, the way the screen makes its own:
+    --   rows      the 11 on screen are entries selected-5 .. selected+5, in a
+    --             ring of 16 that starts at s.listVOffset
+    --   pictures  the selected one and its neighbours, 32 apart (data5), the
+    --             screen then moves and drops them like its own
+    local PAGE = type(Pokedex.PAGE) == "table" and Pokedex.PAGE or {}
+    local function tenDashes()
+      local okM, man = pcall(function() return require("src.ui.game3.rse.pokedex_gfx").manifest() end)
+      return okM and type(man) == "table" and man.tenDashes or "----------"
+    end
+    local function picOf(dexNum)
+      if dexNum == 0 then
+        local okK, Kit = pcall(require, "src.ui.game3.rse.scene_kit")
+        if okK and type(Kit) == "table" and type(Kit.rgbaImage) == "function" then
+          local ok, img = pcall(Kit.rgbaImage, "data/generated/gba/pokemon/front/0.rgba", 64, 64)
+          return ok and img or nil
+        end
+        return nil
+      end
+      local sp = speciesOf(dexNum)
+      local ok, entry = pcall(function() return Pokemon.frontPic(Pokemon.picSpecies(sp, 0), nil, false, 0) end)
+      return ok and type(entry) == "table" and entry.image or nil
+    end
+    local function sineOf(a)
+      local okS, v = pcall(function() return require("src.ui.game3.rse.pokedex_gfx").sine(a % 256) end)
+      if okS and tonumber(v) then return v end
+      return math.floor(math.sin(a / 128 * math.pi) * 256 + 0.5)
+    end
+    local function past386(s)
+      if not (St.screen == "rse" and St.cur and type(s) == "table") then return end
+      local list = s.list
+      if type(list) ~= "table" or type(list.items) ~= "table" then return end
+      local count = tonumber(list.count) or 0
+      if count <= M.RSE_ROWS then return end
+      if not (s.page == PAGE.MAIN or s.page == PAGE.SEARCH_RESULTS) then return end
+      if type(s.fn) == "string" and (s.fn:find("^load") or s.fn:find("^open")) then return end
+      if type(s.rows) ~= "table" or type(s.monSprites) ~= "table" then return end
+      local sel, off = tonumber(s.selected), tonumber(s.listVOffset) or 0
+      if not sel then return end
+      -- rows
+      local dashes
+      for i = 0, 10 do
+        local e = sel - 5 + i
+        local it = e >= M.RSE_ROWS and e < count and list.items[e] or nil
+        if it then
+          local num = it.dexNum
+          if s.dexMode == (List.DEX_MODE_HOENN or 0) and type(Pokedex.hoennNumber) == "function" then
+            num = Pokedex.hoennNumber(num) or num
+          end
+          local name
+          if it.seen then
+            name = Pokemon.name(speciesOf(it.dexNum))
+          else
+            dashes = dashes or tenDashes()
+            name = dashes
+          end
+          s.rows[((off + i) % 16) * 2] = { num = string.format("%03d", num), owned = it.seen and it.owned, name = name }
+        end
+      end
+      -- pictures
+      local timer = tonumber(s.scrollTimer) or 0
+      local shift = 0
+      if timer > 0 then
+        shift = (tonumber(s.scrollMonIncrement) or 0) * timer
+        if s.scrollDirection == 1 then shift = -shift end
+      end
+      for k = -1, 1 do
+        local e = sel + k
+        local it = e >= M.RSE_ROWS and e < count and list.items[e] or nil
+        local data5 = 32 * k + shift
+        if it and data5 > -64 and data5 < 64 then
+          local have, free = false, nil
+          for slot = 0, 3 do
+            local spr = s.monSprites[slot]
+            if spr == nil then free = free or slot
+            elseif spr.dexEntry == e and spr.dexList == list then have = true end
+          end
+          if not have and free then
+            local dexNum = it.seen and it.dexNum or 0
+            local c = sineOf(data5 + 64)
+            s.monSprites[free] = { dexNum = dexNum, img = picOf(dexNum), x = 0x60, y = 0x50, x2 = 0,
+              y2 = (function(v) return v >= 0 and math.floor(v) or math.ceil(v) end)(sineOf(data5) * 76 / 256),
+              scaleY = c > 0 and math.max(1 / 256, c / 256) or 0,
+              data0 = 1, slot = free, data5 = data5, prio = 3, affine = true, invisible = false, cb = "list",
+              dexEntry = e, dexList = list }
+          end
+        end
+      end
+    end
+    local frame0 = Pokedex.frame
+    local function frame(s, inp)
+      local res = { frame0(s, inp) }
+      pcall(past386, s)
+      return (table.unpack or unpack)(res)
+    end
     local areaSpecies
     Pokedex.frame = function(s, inp)
       if St.screen == "rse" and St.cur and type(s) == "table" and not s.detached then
@@ -2513,26 +2508,22 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc) {
       return frame(s, inp)
     end
 
-    -- which dex is open (the game's screen has no room of its own for it)
-    if type(Pokedex.draw) == "function" and okF and type(FrlgFont) == "table" and type(FrlgFont.draw) == "function" then
-      local draw = Pokedex.draw
-      Pokedex.draw = function(s, ...)
-        draw(s, ...)
-        if not (St.screen == "rse" and St.cur and type(s) == "table" and s.shown and not s.isSearchResults and not s.caught
-            and (s.fn == "mainInput" or s.fn == "waitScroll" or s.fn == "startMenu")) then return end
-        local text = upper(St.cur.name)
-        if #St.avail > 1 then text = "L< " .. text .. " >R" end
-        local w = (type(FrlgFont.measure) == "function" and FrlgFont.measure(text)) or (#text * 6)
-        love.graphics.push("all")
-        love.graphics.setColor(0, 0, 0, 0.6)
-        love.graphics.rectangle("fill", 2, 145, w + 8, 14, 3, 3)
-        love.graphics.setColor(1, 1, 1, 1)
-        pcall(FrlgFont.draw, text, 6, 146, { colors = { fg = { 1, 1, 1, 1 }, shadow = { 0.25, 0.25, 0.25, 1 } } })
-        love.graphics.pop()
-      end
-    end
     -- ---- looks on the R/S/E screen ----
     local okG, Gfx = pcall(require, "src.ui.game3.rse.pokedex_gfx")
+    if okG and type(Gfx) == "table" and type(Gfx.bgPalette) == "function" then
+      -- the screen's colours: Hoenn's, then National's once the player has the
+      -- National dex (the game's own switch is off for the mod's dexes, so the
+      -- screen always asks for Hoenn's: the mod says which); a look copied
+      -- from a regional dex keeps Hoenn's
+      local bgPalette = Gfx.bgPalette
+      Gfx.bgPalette = function(set, ...)
+        if St.screen == "rse" and St.cur and (set == nil or set == "hoenn" or set == "national") then
+          local lk = look()
+          set = (lk.after and not lk.regional) and "national" or "hoenn"
+        end
+        return bgPalette(set, ...)
+      end
+    end
     if okG and type(Gfx) == "table" and type(Gfx.rgb8) == "function" then
       -- the screen's art is drawn from palette colours: recolour those
       local rgb8 = Gfx.rgb8
@@ -2634,6 +2625,8 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc) {
     if type(drawBase) == "function" then
       Pokedex.draw = function(s, ...)
         if not (St.screen == "rse" and St.cur and type(s) == "table") then return drawBase(s, ...) end
+        -- (again here: whatever steps the screen, what is drawn has its rows)
+        pcall(past386, s)
         local lk = look()
         if St.rseLook ~= lk and okG and type(Gfx.resetSprites) == "function" then
           St.rseLook = lk
@@ -2710,15 +2703,9 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc) {
         local res = { drawWithPages(s, ...) }
         if St.screen == "rse" and St.cur and type(s) == "table" and s.shown then
           love.graphics.push("all")
-          if s.dexPages then
-            pcall(drawPages, s)
-          elseif s.fn == "infoInput" and s.page == PAGE.INFO and core.pagesOf(St.cur).on.hint then
-            local sp = infoSpecies(s)
-            if sp and #entryPages(St.cur, sp) > 0 then
-              local words = core.pagesOf(St.cur).words
-              pcall(pill, words.pagesHint or M.PAGE_WORDS.pagesHint, -1, 145)
-            end
-          end
+          -- (nothing of the mod's is drawn over the game's own list or entry
+          -- screens: L / R and SELECT work without a label)
+          if s.dexPages then pcall(drawPages, s) end
           love.graphics.pop()
         end
         return (table.unpack or unpack)(res)
