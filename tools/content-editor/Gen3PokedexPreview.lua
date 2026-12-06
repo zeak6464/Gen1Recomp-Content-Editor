@@ -675,7 +675,25 @@ function M.showEntry(p, species, view, dexKey)
         if it and tonumber(Screen.speciesOf(it.dexNum)) == species then at = i break end
       end
       if not at then return false end
-      s.selected = at
+      -- Go there the way the player does, so the screen makes that Pokemon's
+      -- picture itself (set straight to the row, the picture stayed the first
+      -- row's): a page skip of 7 that lands on it, or steps on a short list.
+      local last = (s.list.count or 1) - 1
+      local function press(key) Screen.frame(s, { new = { [key] = true }, held = {}, rep = {} }) end
+      if at >= 7 then
+        s.selected = at - 7
+        press("right")
+      elseif at + 7 <= last then
+        s.selected = at + 7
+        press("left")
+      else
+        for _ = 1, 16 do
+          if s.selected == at then break end
+          Screen.frame(s, { new = {}, held = { [s.selected < at and "down" or "up"] = true }, rep = {} })
+          if not run("mainInput") then return false end
+        end
+      end
+      if s.selected ~= at or not run("mainInput") then return false end
       return run("infoInput", { new = { a = true }, held = {}, rep = {} })
     end
     Screen.show(dex, { session = p.session })
