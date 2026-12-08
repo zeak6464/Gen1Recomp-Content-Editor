@@ -141,8 +141,9 @@ function M.paint(project, id, width, height, x, y, mid, pair)
     tidy(project, id)
     return true
   end
-  assert(type(mid) == "number" and mid % 1 == 0 and mid >= 0 and mid <= 1023, "Invalid metatile")
   assert(type(pair) == "string" and pair ~= "", "Choose a tileset")
+  assert(type(mid) == "number" and mid % 1 == 0 and mid >= 0
+    and mid <= require("Gen3Map").borderTileLimit(project,pair), "Invalid border tile")
   if current and current.m == mid and current.p == pair then return false end
   local rec = ensure(project, id)
   rec.cells = rec.cells or {}
@@ -251,10 +252,22 @@ function M.validate(project)
     for k, c in pairs(rec.cells or {}) do
       assert(type(k) == "number" and k % 1 == 0 and k >= 0 and k < M.ROW * M.ROW,
         "Outside the map: bad painted cell in " .. id)
-      assert(type(c) == "table" and type(c.m) == "number" and c.m % 1 == 0 and c.m >= 0 and c.m <= 1023
-        and type(c.p) == "string" and c.p ~= "", "Outside the map: bad painted tile in " .. id)
+      assert(type(c) == "table" and type(c.p) == "string" and c.p ~= ""
+        and type(c.m) == "number" and c.m % 1 == 0 and c.m >= 0
+        and c.m <= require("Gen3Map").borderTileLimit(project,c.p), "Outside the map: bad painted tile in " .. id)
     end
   end
+end
+
+function M.pngSources(project)
+  local used = {}
+  for _, rec in pairs(project.gen3VoidMaps or {}) do
+    for _, cell in pairs(rec.cells or {}) do
+      local id = type(cell.p) == "string" and cell.p:match("^@png:(.+)$")
+      if id then used[id] = true end
+    end
+  end
+  return used
 end
 
 --- What main.lua needs, or nil when nothing changes.
@@ -352,7 +365,10 @@ function M.emit(project, encode, out)
           if rc and (not cid or tostring(list[i].id)<cid) then cell,cid=rc,tostring(list[i].id) end
         end
       end
-      if cell then return cell.m,cell.p end
+      if cell then
+        local png=cell.p:match("^@png:(.+)$")
+        return cell.m,png and ("editor_png_"..mod.id.."_"..png) or cell.p
+      end
       local lx,ly=x-best.ox,y-best.oy
       if fillOf(best)=="extrude" then
         return best.l:midAt(edge(lx,best.w),edge(ly,best.h)),best.l.pair or best.def.pair

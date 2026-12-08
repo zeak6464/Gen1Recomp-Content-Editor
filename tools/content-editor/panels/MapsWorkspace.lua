@@ -6,31 +6,13 @@ local MapBuilder = require("MapBuilder")
 local Maps = require("Maps")
 local LayeredMap = require("LayeredMap")
 local Generation = require("Generation")
+local ChoicePicker = require("ChoicePicker")
 
 local MapsWorkspace = {}
 local PAL = Theme.PAL
 
-local function sortedTilesets(S)
-  local seen, ids = {}, {}
-  for _, bucket in ipairs({ S.project and S.project.tilesets,
-      Generation.dataTilesets(S) }) do
-    for id in pairs(bucket or {}) do
-      if not seen[id] then seen[id] = true; ids[#ids + 1] = id end
-    end
-  end
-  table.sort(ids)
-  if #ids == 0 then
-    ids[1] = Generation.isGen2(S) and "TILESET_JOHTO" or "OVERWORLD"
-  end
-  return ids
-end
-
 local function beginNewMap(S)
-  local ids = sortedTilesets(S)
-  local chosen = ids[1]
-  for _, id in ipairs(ids) do
-    if id == "OVERWORLD" or id == "TILESET_JOHTO" then chosen = id; break end
-  end
+  local _, _, chosen = LayeredMap.mapStyleChoices(S)
   S.mapNewDraft = {
     id = "MY_FIRST_MAP", width = "20", height = "18",
     tileset = chosen,
@@ -48,7 +30,7 @@ local function beginEditingMap(S, App, mapId)
   end
   S.mapId, S.builderMapId = source.id, source.id
   S.builderLayer = 1
-  S.builderSourceId = LayeredMap.runtimeSourceId(source.baseTileset)
+  MapBuilder.useStartingBrush(S, source)
   S.builderSelections = {}
   S.builderPane = "layers"
   S.mapEditMode = "map"
@@ -97,21 +79,14 @@ local function drawNewMapForm(S, x, y, w, App)
   d.height = Kit.textfield("maps_new_h", bx + 122 * s, py, 56 * s, 26 * s,
     d.height, "18", "Height in 16x16 cells. Must be even")
   py = py + 32 * s
-  local ids, selected = sortedTilesets(S), 1
-  for i, id in ipairs(ids) do if id == d.tileset then selected = i; break end end
+  local ids, labels = LayeredMap.mapStyleChoices(S)
   Kit.text("micro", "Visual style", px, py + 5 * s, PAL.caption)
-  Kit.offerTooltip(px, py, 68 * s, 26 * s,
-    "Starting tileset. You can change this later")
-  if Kit.stepper(px + 68 * s, py, 26 * s, 26 * s, "<",
-      { tooltip = "Previous tileset style" }) then
-    selected = ((selected - 2) % #ids) + 1; d.tileset = ids[selected]
-  end
-  Kit.textCenter("micro", Kit.ellipsize("micro", d.tileset, 180 * s),
-    px + 98 * s, py + 6 * s, 180 * s, PAL.heading)
-  if Kit.stepper(px + 282 * s, py, 26 * s, 26 * s, ">",
-      { tooltip = "Next tileset style" }) then
-    selected = (selected % #ids) + 1; d.tileset = ids[selected]
-  end
+  ChoicePicker.field(S, {
+    x = px + 68 * s, y = py, w = 240 * s, h = 26 * s,
+    current = d.tileset, ids = ids, labels = labels, title = "VISUAL STYLE",
+    tooltip = "Search game tilesets and imported PNGs for the starting tiles",
+    onPick = function(id) d.tileset = id end,
+  })
   local width, height = tonumber(d.width), tonumber(d.height)
   local valid = width and height and width >= 2 and height >= 2
     and width % 2 == 0 and height % 2 == 0
@@ -128,16 +103,17 @@ local function drawNewMapForm(S, x, y, w, App)
       if gen3 then require("Gen3MapProperties").apply(S.project.maps[created.id],d.mapType) end
       S.mapId, S.builderMapId = created.id, created.id
       S.builderLayer = 1
-      S.builderSourceId = LayeredMap.runtimeSourceId(created.baseTileset)
+      MapBuilder.useStartingBrush(S, created)
       S.builderSelections = {}
       S._builderDoFit = true
       App.markDirty()
-    end
-    if created then
       S.mapNewDraft = nil
       S.builderPane = "layers"
+      if S.mapEditMode == "events" then S.builderTool = "pencil" end
+      S.mapViewMode, S.mapEditMode, S.mapBorderEditor = "editor", "map", false
       S.status = "Created layered map " .. created.id
       Kit.blur()
+      return created.id
     else
       S.status = "Create map failed: " .. tostring(err)
     end
@@ -351,9 +327,16 @@ function MapsWorkspace.draw(S, x, y, w, h, App)
   end
 
   local formH = S.mapNewDraft and (Generation.isGen3(S) and 188 or 154) * s or 0
-  if S.mapNewDraft then drawNewMapForm(S, x, y + barH + 6 * s, w, App) end
+  if S.mapNewDraft then
+    local created = drawNewMapForm(S, x, y + barH + 6 * s, w, App)
+    if created then selected, isLayered, formH = created, true, 0 end
+  end
   local bodyY = y + barH + 8 * s + formH
   local bodyH = h - barH - 8 * s - formH
+  if (S.mapViewMode == "world" or S.mapBorderEditor)
+      and S._builderDrag and S._builderDrag.tool == "select" then
+    S._builderDrag, S.builderRangeDraft = nil, nil
+  end
   if S.nativeProfileJob then
     Kit.card(x,bodyY,w,bodyH,10*s)
     Kit.text('caption','Building native 3D profiles...',x+16*s,bodyY+20*s,PAL.heading)
@@ -380,6 +363,7 @@ function MapsWorkspace.keypressed(S, key, App)
     S.status = "New map cancelled"
     return true
   end
+  if S.mapNewDraft or S.mapBorderEditor or S.mapViewMode == "world" then return false end
   local id = S.mapId or S.builderMapId
   local layered = id and S.project and S.project.layeredMaps
     and S.project.layeredMaps[id]

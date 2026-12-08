@@ -836,13 +836,14 @@ function M.applySimilar(project, item)
 end
 
 -- Map editor
-function M.drawMapNight(S, source, x0, y0, x1, y1, cell)
+function M.drawMapNight(S, source, x0, y0, x1, y1, cell, previewIndex)
   if not M.previewIsNight(S) or not ((S.project.gen3DayNight or {}).paint) then return end
   love.graphics.setColor(1, 1, 1, 1)
   for cy = y0, y1 do
     for cx = x0, x1 do
+      local index = previewIndex and previewIndex(cx, cy) or cy * source.cellWidth + cx + 1
       for _, layer in ipairs(source.layers or {}) do
-        local ref = layer.visible ~= false and layer.cells[cy * source.cellWidth + cx + 1]
+        local ref = layer.visible ~= false and layer.cells[index]
         local pair = ref and type(ref.source) == "string" and ref.source:match("^@runtime:(.+)$")
         local image = pair and M.nightOverlay(S, pair, ref.tile)
         if image then love.graphics.draw(image, cx * cell, cy * cell, 0, cell / 16, cell / 16) end

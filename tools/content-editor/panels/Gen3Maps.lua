@@ -4,6 +4,7 @@ local Regions=require("Gen3Regions")
 local FormPane = require("FormPane")
 local Map = require("Gen3Map")
 local Void = require("Gen3Void")
+local LayeredMap = require("LayeredMap")
 local Panel = {}
 
 -- Zoom levels (x 16 px cells): the - / + buttons and the mouse wheel step
@@ -16,19 +17,22 @@ local function stepZoom(z,dir)
 end
 
 -- Every native tileset (for the tileset pickers).
-local function tilesetChoices(S, current)
+local function tilesetChoices(S, current, includePng)
   local pairsById,labels={},{}
   for _,info in pairs((S.data.gen3Native or {}).layouts or {}) do
     if info.pair then pairsById[info.pair]=true end
   end
-  if current then pairsById[current]=true end
+  if current and not LayeredMap.pngStyleSource(current) then pairsById[current]=true end
+  for pair in pairs(S.project.gen3TilesetCopies or {}) do pairsById[pair]=true end
   -- GAME PATCHES > FireRed Maps (Emerald): FireRed's tilesets too.
   local FrLink=require("Gen3Link")
   if FrLink.enabled(S.project) and FrLink.editor(S.project) then
     for _,pair in ipairs((FrLink.pairs(S.project))) do pairsById[pair]=true end
   end
   for pair in pairs(pairsById) do labels[pair]=FrLink.label(pair) end
-  return RegList.sortedKeys(pairsById),labels
+  local ids = RegList.sortedKeys(pairsById)
+  if includePng then LayeredMap.addPngStyles(S, ids, labels) end
+  return ids,labels
 end
 
 -- Emerald, GAME PATCHES > FireRed Maps on: MAPS > Create / resize > Tileset.
@@ -52,6 +56,12 @@ local function fireRedRow(S,App,fx,y,fw,layout)
 end
 
 local function drawMid(S,pair,mid,px,py,tile)
+  local png = LayeredMap.pngStyleSource(pair)
+  if png then
+    local source = S.project.mapTileSources and S.project.mapTileSources[png]
+    if source then LayeredMap.drawSourceTile(S,source,mid,px,py,tile,1,S.g3MapId) end
+    return
+  end
   -- Blocks made or changed in GFX > Blocks draw as edited.
   local okW,drew=pcall(require("Gen3Workspace").drawTile,S,{nativePair=pair},mid,px,py,tile,1)
   if okW and drew then love.graphics.setColor(1,1,1,1);return end
@@ -78,7 +88,6 @@ local function mapCell(S,id,layout,layered,resolve)
       return mid,layout.pair
     end
   end
-  local LayeredMap=require("LayeredMap")
   return function(x,y,px,py,tile)
     local mid,pair
     if px then love.graphics.setColor(0,0,0,1);love.graphics.rectangle("fill",px,py,tile,tile) end
@@ -88,7 +97,8 @@ local function mapCell(S,id,layout,layered,resolve)
         local desc=ref and resolve(ref.source)
         if desc then
           if px then LayeredMap.drawSourceTile(S,desc,ref.tile,px,py,tile,layer.opacity or 1,id) end
-          if desc.nativePair then mid,pair=ref.tile,desc.nativePair end
+          if desc.nativePair then mid,pair=ref.tile,desc.nativePair
+          elseif not LayeredMap.isRuntimeSource(ref.source) then mid,pair=ref.tile,"@png:"..ref.source end
         end
       end
     end
@@ -233,7 +243,13 @@ local function drawAround(S,App,fx,viewY,mapW,viewH,tile,layout)
         else
           local target=paintedIn or Void.paintOwner(S.project,list,Void.owner(list,x,y),x,y)
           local changed,why=false,"margin"
-          if target then changed,why=Void.paint(S.project,target.id,target.w,target.h,x-target.ox,y-target.oy,S.g3Mid or 0,paintPair) end
+          if target then
+            local max = Map.borderTileLimit(S.project,paintPair)
+            if max >= 0 then
+              changed,why=Void.paint(S.project,target.id,target.w,target.h,x-target.ox,y-target.oy,
+                math.min(S.g3Mid or 0,max),paintPair)
+            end
+          end
           if changed then App.markDirty() end
           if why=="margin" and hit then S.status="Outside all map margins: increase this map's Margin to paint farther out" end
         end
@@ -361,7 +377,10 @@ function Panel.draw(S,x,y,w,h,App)
   if borderMode and not around then layout=Map.borderLayout(S.project,S.g3MapId,baseLayout) end
   if S._g3MapFor~=S.g3MapId then S._g3MapFor=S.g3MapId; S.g3PanX=0; S.g3PanY=0 end
   local paintPair=around and Void.paintPair(S.project,S.g3MapId,layout.pair) or layout.pair
-  local ts,T=Map.tileset(S.data,paintPair)
+  local pngId=LayeredMap.pngStyleSource(paintPair)
+  local sheet=pngId and (S.project.mapTileSources or {})[pngId]
+  local ts,T
+  if not pngId then ts,T=require("Gen3Blocks").nativeTileset(S,paintPair) end
   local rightW=math.min(265*s,fw*0.35)
   local mapW=fw-rightW-12*s
   local rx=fx+mapW+12*s
@@ -511,7 +530,9 @@ function Panel.draw(S,x,y,w,h,App)
       local cell=borderMode and layout:cellAt(cx,cy) or Map.cell(S.project,S.g3MapId,layout,cx,cy)
       local px,py=fx+(cx-S.g3PanX)*tile,viewY+(cy-S.g3PanY)*tile
       love.graphics.setColor(1,1,1,1)
-      if ts then
+      if borderMode then
+        drawMid(S,layout.pair,cell.mid,px,py,tile)
+      elseif ts then
         local slot=T.slotFor(ts,cell.mid)
         love.graphics.draw(ts.image,T.quad(ts,slot),px,py,0,tile/16,tile/16)
         if ts.overImage then love.graphics.draw(ts.overImage,T.overQuad(ts,slot),px,py,0,tile/16,tile/16) end
@@ -547,8 +568,13 @@ function Panel.draw(S,x,y,w,h,App)
         elseif borderMode then
           if tool=="Pick" then S.g3Mid=cell.mid
           else
-            local mid=tool=="Revert" and (baseLayout.borderMids[cy*layout.width+cx+1] or 0) or (S.g3Mid or 0)
-            if Map.paintBorder(S.project,S.g3MapId,baseLayout,cx,cy,mid) then App.markDirty() end
+            local mid=S.g3Mid or 0
+            if tool=="Revert" then
+              mid=layout.pair==(baseLayout.borderPair or baseLayout.pair)
+                and (baseLayout.borderMids[(cy%baseLayout.borderHeight)*baseLayout.borderWidth+cx%baseLayout.borderWidth+1] or 0) or 0
+            end
+            local max=Map.borderTileLimit(S.project,layout.pair)
+            if max>=0 and Map.paintBorder(S.project,S.g3MapId,baseLayout,cx,cy,math.min(mid,max)) then App.markDirty() end
           end
         elseif tool=="Object" or tool=="Warp" or tool=="Sign" or tool=="Trigger" then
           S.mapId=S.g3MapId
@@ -582,25 +608,28 @@ function Panel.draw(S,x,y,w,h,App)
       S.g3PanX=S.g3PanX+nav[2];S.g3PanY=S.g3PanY+nav[3]
     end
   end
-  number(S,"g3Mid",rx,y,rightW,"Metatile",0,1023)
+  number(S,"g3Mid",rx,y,rightW,sheet and "Tile" or "Metatile",0,
+    math.max(0,Map.borderTileLimit(S.project,paintPair)))
   if around then
-    local ids,labels=tilesetChoices(S,paintPair)
+    local ids,labels=tilesetChoices(S,paintPair,true)
     Kit.caption(rx,y+53*s,"Paint tileset")
     require("ChoicePicker").field(S,{x=rx,y=y+76*s,w=rightW,h=28*s,current=paintPair,
       ids=ids,labels=labels,title="PAINT TILESET",
       tooltip="Tiles painted around the map can come from any tileset. Pick also switches to the picked tile's tileset.",
       onPick=function(pair)
-        if Void.setPaintPair(S.project,S.g3MapId,pair,layout.pair) then S.g3PaletteScroll=0;S.g3Tool="Paint";App.markDirty() end
+        if Void.setPaintPair(S.project,S.g3MapId,pair,layout.pair) then
+          S.g3PaletteScroll=0;S.g3Mid=0;S.g3Tool="Paint";App.markDirty()
+        end
       end})
   elseif borderMode and (S.project.layeredMaps or {})[S.g3MapId] then
-    local ids,labels=tilesetChoices(S,layout.pair)
+    local ids,labels=tilesetChoices(S,layout.pair,true)
     Kit.caption(rx,y+53*s,"Border tileset")
     require("ChoicePicker").field(S,{x=rx,y=y+76*s,w=rightW,h=28*s,current=layout.pair,
       ids=ids,labels=labels,title="BORDER TILESET",
-      tooltip="Choose the tileset used only by this border. Then select a metatile below and paint the border cells. Existing tile numbers are kept; the map interior is unchanged.",
+      tooltip="Choose a game tileset or imported PNG, then select a tile to paint the repeating border.",
       onPick=function(pair)
         if Map.setBorderTileset(S.project,S.g3MapId,baseLayout,pair) then
-          S.g3PaletteScroll=0;S.g3Tool="Paint";App.markDirty();S.status="Border tileset changed; select a tile and paint the border"
+          S.g3PaletteScroll=0;S.g3Mid=0;S.g3Tool="Paint";App.markDirty();S.status="Border tileset changed; select a tile and paint the border"
         end
       end})
   end
@@ -609,8 +638,19 @@ function Panel.draw(S,x,y,w,h,App)
   number(S,"g3Elev",rx+rightW/2+5*s,y+53*s,rightW/2-5*s,"Elevation",0,15)
   end
   Kit.caption(rx,y+110*s,around and "Only for looks (not walkable)" or borderMode and "Border tiles are always blocked" or "Pick a tile to copy its collision")
-  if not ts then Kit.caption(rx,y+140*s,"Native atlas unavailable"); return end
-  local mids={};for mid in pairs(ts.midToSlot) do mids[#mids+1]=mid end;table.sort(mids)
+  if not (sheet or ts) then Kit.caption(rx,y+140*s,"Tileset unavailable"); return end
+  local mids={}
+  if sheet then
+    for mid=0,sheet.count-1 do mids[#mids+1]=mid end
+  else
+    local added = {}
+    for mid in pairs(ts.midToSlot) do mids[#mids+1]=mid;added[mid]=true end
+    for key in pairs(require("Gen3Blocks").own(S.project,paintPair) or {}) do
+      local mid=tonumber(key)
+      if mid and not added[mid] then mids[#mids+1]=mid end
+    end
+    table.sort(mids)
+  end
   local pt,pv=FormPane.begin(S,"g3PaletteScroll",rx,y+139*s,rightW,math.max(30*s,h-145*s))
   local cellW=32*s
   local ncols=math.max(1,math.floor(pv.contentW/cellW))
@@ -618,10 +658,7 @@ function Panel.draw(S,x,y,w,h,App)
     local px=rx+((i-1)%ncols)*cellW
     local py=pt+math.floor((i-1)/ncols)*cellW
     if py+cellW>=pv.y and py<=pv.y+pv.h then
-      local slot=T.slotFor(ts,mid)
-      love.graphics.setColor(1,1,1,1)
-      love.graphics.draw(ts.image,T.quad(ts,slot),px,py,0,cellW/16,cellW/16)
-      if ts.overImage then love.graphics.draw(ts.overImage,T.overQuad(ts,slot),px,py,0,cellW/16,cellW/16) end
+      drawMid(S,paintPair,mid,px,py,cellW)
       if Kit.press(px,py,cellW,cellW) then S.g3Mid=mid end
       if mid==S.g3Mid then love.graphics.setColor(0,1,0.5,1);love.graphics.rectangle("line",px,py,cellW,cellW) end
     end

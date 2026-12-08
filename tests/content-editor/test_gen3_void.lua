@@ -12,6 +12,16 @@ local function run(name, fn)
   else fail = fail + 1; print("FAIL  " .. name .. "\n      " .. tostring(err)) end
 end
 
+run("imported sheets can paint tile IDs beyond the native metatile limit", function()
+  local project = {mapTileSources = {SHEET = {count = 1026}}}
+  local pair = "@png:SHEET"
+  assert(Void.paint(project, "TEST", 4, 4, -1, 0, 1025, pair))
+  assert(Void.cell(project, "TEST", -1, 0).p == pair)
+  assert(Void.pngSources(project).SHEET)
+  Void.validate(project)
+  assert(not pcall(Void.paint, project, "TEST", 4, 4, -1, 0, 1026, pair))
+end)
+
 run("extrude repeats the last 2 rows / columns", function()
   local w = 10
   local want = { [-4] = 0, [-3] = 1, [-2] = 0, [-1] = 1, [0] = 0, [5] = 5, [9] = 9, [10] = 8, [11] = 9, [12] = 8, [13] = 9 }

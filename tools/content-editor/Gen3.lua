@@ -251,13 +251,15 @@ function Gen3.emit(project, encode)
   if project.gen3BlockRuntime and next(project.gen3BlockRuntime.pairs or {}) then
     out[#out+1]=require("Gen3BlocksRuntime")(project.gen3BlockRuntime,encode)
   end
-  if next(project.gen3Layered or {}) then
+  local outsidePng = require("Gen3Void").pngSources(project)
+  if next(project.gen3Layered or {}) or next(outsidePng) then
     out[#out+1]="local bridges=(function()\n"..assert(love.filesystem.read("tools/content-editor/Gen3BridgesRuntime.lua")).."\nend)()\nbridges.install(mod)"
     -- Keep large map constructors outside the entry function's early-return
     -- jump span, and give each map its own LuaJIT constant/instruction budget.
     out[#out+1]="  local layered=(function() local data={}"
-    for _, bag in ipairs({{"maps",project.gen3Layered},
+    for _, bag in ipairs({{"maps",project.gen3Layered or {}},
         {"sources",project.gen3TileSources or {}},
+        {"outsidePng",outsidePng},
         {"animations",project.gen3TileAnimations or {}}}) do
       out[#out+1]="    data."..bag[1].."={}"
       local keys={}

@@ -11,18 +11,19 @@ local EventScriptEditor = require("EventScriptEditor")
 local Gen2Talk = require("Gen2Talk")
 local SpeciesPicker = require("SpeciesPicker")
 local MapSelection = require("MapSelection")
+local ChoicePicker = require("ChoicePicker")
 
 local MapBuilder = {}
 local PAL = Theme.PAL
 local CELL = LayeredMap.CELL_SIZE
 
 local TOOLS = {
-  { id = "pencil", label = "Pencil", tip = "Paint the selected 16x16 tile" },
-  { id = "eraser", label = "Eraser", tip = "Erase cells; drag for a range" },
-  { id = "fill", label = "Fill", tip = "Flood-fill matching cells" },
-  { id = "rectangle", label = "Rectangle", tip = "Drag a filled rectangle" },
-  { id = "picker", label = "Picker", tip = "Pick a source tile from the map" },
-  { id = "select", label = "Select", tip = "Drag a range; drag inside to move its outline, or edges to resize. Shift adds another range" },
+  { id = "pencil", key = "p", label = "Pencil", tip = "Paint the selected 16x16 tile" },
+  { id = "eraser", key = "e", label = "Eraser", tip = "Erase cells; drag for a range" },
+  { id = "fill", key = "f", label = "Fill", tip = "Flood-fill matching cells" },
+  { id = "rectangle", key = "r", label = "Rectangle", tip = "Drag a filled rectangle" },
+  { id = "picker", key = "i", label = "Picker", tip = "Pick a source tile from the map" },
+  { id = "select", key = "v", label = "Select", tip = "Drag to select. Use the arrows or drag inside to move tiles. Hold Ctrl/Cmd to move the outline. Drag an edge to resize or Shift-drag to add a range." },
   { id = "collision", label = "Collision",
     tip = "Paint walk, wall, grass, water, ledges, and cliff faces" },
   { id = "exits", label = "Exit type",
@@ -32,8 +33,14 @@ local TOOLS = {
   { id = "visual_height", label = "3D Height", tip = "Paint visual terrain height without changing passage elevations" },
   { id = "elevation", label = "Elevation", tip = "Paint a height from 0 to 15 on the selected map" },
   { id = "warp", label = "Warp", tip = "Place directed, two-way, or custom-return warps" },
-  { id = "pan", label = "Pan", tip = "Drag the map without painting" },
+  { id = "pan", key = "h", label = "Pan", tip = "Drag the map without painting" },
 }
+local TOOL_SHORTCUTS = {}
+for _, tool in ipairs(TOOLS) do
+  if tool.key then TOOL_SHORTCUTS[tool.key] = tool end
+end
+local SELECTION_ARROWS = {left = {-1, 0}, right = {1, 0}, up = {0, -1}, down = {0, 1}}
+local NATIVE_CELL_FIELDS = {"gen3Collision", "gen3Elevation", "gen3Behavior", "gen3Bridges"}
 
 local EVENT_TOOLS = {
   { id = "object", mapTool = "object", label = "Event",
@@ -111,7 +118,8 @@ local function drawMapStencil(S, source)
 end
 
 local BASIC_TERRAIN_TOOLS = {
-  pencil = true, eraser = true, fill = true, pan = true, exits = true, bridge = true, elevation = true, visual_height = true, visual_object = true,
+  pencil = true, eraser = true, fill = true, rectangle = true, select = true, pan = true,
+  exits = true, bridge = true, elevation = true, visual_height = true, visual_object = true,
 }
 local BASIC_EVENT_TOOLS = {
   object = true, item = true, hidden_item = true, sign = true, berry = true, path = true, trigger = true,
@@ -448,7 +456,6 @@ local function setStamp(S, sourceId, cells, stampId)
   S.builderSourceId = sourceId
   S.builderStamp = { source = sourceId, cells = cells, id = stampId }
   S.builderTile = cells[1] and cells[1].tile or 0
-  S.builderTool = "pencil"
 end
 
 local function assemblyKey(sourceId, cells)
@@ -483,6 +490,13 @@ end
 
 local function clearStamp(S)
   S.builderStamp = nil
+end
+
+function MapBuilder.useStartingBrush(S, source)
+  S.builderSourceId = LayeredMap.startingSourceId(source)
+  S.builderTile = source.startingTile and source.startingTile.tile or 0
+  S._builderRevealTile = S.builderTile
+  clearStamp(S)
 end
 
 local function sheetAssemblyCells(descriptor, tile0, tile1)
@@ -740,8 +754,8 @@ local function clearSelections(S, source, App, withinBatch)
   local changed = false
   for _, rect in ipairs(S.builderSelections) do
     local x0, y0, x1, y1 = normalizedRect(rect)
-    for y = y0, y1 do
-      for x = x0, x1 do
+    for y = math.max(0, y0), math.min(y1, source.cellHeight - 1) do
+      for x = math.max(0, x0), math.min(x1, source.cellWidth - 1) do
         local index = y * source.cellWidth + x + 1
         for layerIndex, layer in ipairs(source.layers or {}) do
           if layer.cells[index] ~= nil then
@@ -753,7 +767,12 @@ local function clearSelections(S, source, App, withinBatch)
           LayeredMap.setCollision(source, x, y, "solid")
           changed = true
         end
-        if source.gen3Bridges and source.gen3Bridges[index] then source.gen3Bridges[index]=nil;changed=true end
+        for _, field in ipairs(NATIVE_CELL_FIELDS) do
+          if source[field] and source[field][index] ~= nil then
+            source[field][index] = nil
+            changed = true
+          end
+        end
       end
     end
   end
@@ -775,85 +794,147 @@ local function selectionBounds(S)
   return minX, minY, maxX, maxY
 end
 
-local function copySelection(S, source)
+local function captureSelection(S, source)
   local x0, y0, x1, y1 = selectionBounds(S)
-  if not x0 then return false end
+  if not x0 then return nil end
   local clip = { width = x1 - x0 + 1, height = y1 - y0 + 1,
-    layers = {}, collision = {}, gen3Bridges = {} }
-  for layerIndex = 1, #source.layers do clip.layers[layerIndex] = {} end
-  for y = y0, y1 do
-    for x = x0, x1 do
-      local ci = (y - y0) * clip.width + (x - x0) + 1
-      for layerIndex = 1, #source.layers do
-        local ref = LayeredMap.getCell(source, layerIndex, x, y)
-        if ref then
-          clip.layers[layerIndex][ci] = { source = ref.source, tile = ref.tile }
+    layerCount = #source.layers, rects = {}, cells = {}, sources = {} }
+  local copy = require("src.mods.Merge").deepCopy
+  for _, rect in ipairs(S.builderSelections) do
+    local left, top, right, bottom = normalizedRect(rect)
+    left, top = math.max(0, left), math.max(0, top)
+    right, bottom = math.min(right, source.cellWidth - 1), math.min(bottom, source.cellHeight - 1)
+    if left <= right and top <= bottom then
+      clip.rects[#clip.rects + 1] = {
+        x0 = left - x0, y0 = top - y0, x1 = right - x0, y1 = bottom - y0,
+      }
+    end
+    for y = top, bottom do
+      for x = left, right do
+        local dx, dy = x - x0, y - y0
+        local ci = dy * clip.width + dx
+        if not clip.cells[ci] then
+          local index = y * source.cellWidth + x + 1
+          local cell = { layers = {}, collision = source.collision[index] or "solid" }
+          for layerIndex = 1, clip.layerCount do
+            local ref = LayeredMap.getCell(source, layerIndex, x, y)
+            if ref then
+              cell.layers[layerIndex] = {source = ref.source, tile = ref.tile}
+              clip.sources[ref.source] = math.max(clip.sources[ref.source] or 0, ref.tile)
+            end
+          end
+          for _, field in ipairs(NATIVE_CELL_FIELDS) do
+            cell[field] = copy(source[field] and source[field][index])
+          end
+          local bridgeTile = cell.gen3Bridges and cell.gen3Bridges.tile
+          if bridgeTile then
+            clip.sources[bridgeTile.source] = math.max(clip.sources[bridgeTile.source] or 0, bridgeTile.tile)
+          end
+          clip.cells[ci] = cell
         end
       end
-      clip.collision[ci] = source.collision[y * source.cellWidth + x + 1]
-      clip.gen3Bridges[ci]=require("src.mods.Merge").deepCopy((source.gen3Bridges or {})[y*source.cellWidth+x+1])
     end
   end
+  return next(clip.cells) and clip or nil
+end
+
+local function copySelection(S, source)
+  local clip = captureSelection(S, source)
+  if not clip then S.status = "Select cells to copy"; return false end
   S.builderClip = clip
   S.status = string.format("Copied %dx%d cells across all layers",
     clip.width, clip.height)
   return true
 end
 
-local function pasteSelection(S, source, App, destX, destY, withinBatch)
-  local clip = S.builderClip
-  if not clip then S.status = "Copy a selection first"; return false end
-  if not withinBatch then App.beginEditBatch() end
+local function writeSelection(S, source, App, clip, destX, destY)
   local changed = false
-  for y = 0, clip.height - 1 do
-    for x = 0, clip.width - 1 do
-      local px, py = destX + x, destY + y
-      if px >= 0 and py >= 0 and px < source.cellWidth and py < source.cellHeight then
-        local ci = y * clip.width + x + 1
-        for layerIndex = 1, math.min(#source.layers, #(clip.layers or {})) do
-          local ref = clip.layers[layerIndex][ci]
-          local nextRef = ref and { source = ref.source, tile = ref.tile } or nil
-          if not refEqual(LayeredMap.getCell(source, layerIndex, px, py), nextRef) then
-            LayeredMap.setCell(source, layerIndex, px, py, nextRef)
-            changed = true
-          end
-        end
-        local collision = clip.collision and clip.collision[ci] or "solid"
-        local destIndex = py * source.cellWidth + px + 1
-        if clip.gen3Bridges then
-          source.gen3Bridges=source.gen3Bridges or {}
-          if source.gen3Bridges[destIndex] or clip.gen3Bridges[ci] then
-            source.gen3Bridges[destIndex]=require("src.mods.Merge").deepCopy(clip.gen3Bridges[ci]);changed=true
-          end
-        end
-        if source.collision[destIndex] ~= collision then
-          LayeredMap.setCollision(source, px, py, collision)
+  local copy = require("src.mods.Merge").deepCopy
+  for ci, cell in pairs(clip.cells) do
+    local px, py = destX + ci % clip.width, destY + math.floor(ci / clip.width)
+    if px >= 0 and py >= 0 and px < source.cellWidth and py < source.cellHeight then
+      for layerIndex = 1, math.min(#source.layers, clip.layerCount) do
+        local ref = cell.layers[layerIndex]
+        if not refEqual(LayeredMap.getCell(source, layerIndex, px, py), ref) then
+          LayeredMap.setCell(source, layerIndex, px, py, ref)
           changed = true
+        end
+      end
+      local index = py * source.cellWidth + px + 1
+      if source.collision[index] ~= cell.collision then
+        changed = LayeredMap.setCollision(source, px, py, cell.collision) or changed
+      end
+      if source.gen3Collision then
+        for _, field in ipairs(NATIVE_CELL_FIELDS) do
+          local value = cell[field]
+          local bucket = source[field]
+          if value ~= (bucket and bucket[index]) then
+            bucket = bucket or {}
+            source[field] = bucket
+            bucket[index] = copy(value)
+          changed = true
+          end
         end
       end
     end
   end
   if changed then App.markDirty() end
-  if not withinBatch then App.endEditBatch() end
-  S.builderSelections = { { x0 = destX, y0 = destY,
-    x1 = destX + clip.width - 1, y1 = destY + clip.height - 1 } }
+  S.builderSelections = {}
+  for _, rect in ipairs(clip.rects) do
+    local x0, y0 = math.max(0, destX + rect.x0), math.max(0, destY + rect.y0)
+    local x1 = math.min(source.cellWidth - 1, destX + rect.x1)
+    local y1 = math.min(source.cellHeight - 1, destY + rect.y1)
+    if x0 <= x1 and y0 <= y1 then
+      S.builderSelections[#S.builderSelections + 1] = {x0 = x0, y0 = y0, x1 = x1, y1 = y1}
+    end
+  end
+  return changed
+end
+
+local function pasteSelection(S, source, App, atPointer)
+  local clip = S.builderClip
+  if not clip then S.status = "Copy a selection first"; return false end
+  for id, tile in pairs(clip.sources) do
+    local desc = LayeredMap.sourceDescriptor(S, id)
+    if not desc or tile >= (desc.count or 0) then
+      S.status = "Paste needs the original tileset: " .. id
+      return false
+    end
+  end
+  local x, y = selectionBounds(S)
+  if S.builderHoverMap == source.id and (not x or (atPointer and S._mapHoverCx ~= nil)) then
+    x, y = S.builderHoverX, S.builderHoverY
+  end
+  App.beginEditBatch()
+  local changed = writeSelection(S, source, App, clip,
+    clamp(x or 0, 0, source.cellWidth - 1), clamp(y or 0, 0, source.cellHeight - 1))
+  App.endEditBatch()
   S.status = changed and "Pasted cells" or "Paste made no changes"
   return changed
 end
 
-local function nudgeSelection(S, source, dx, dy, App)
+local function moveSelectedTiles(S, source, dx, dy, App)
+  if dx == 0 and dy == 0 then return end
   local x0, y0, x1, y1 = selectionBounds(S)
   if not x0 then S.status = "Select a range first"; return end
   if x0 + dx < 0 or y0 + dy < 0
       or x1 + dx >= source.cellWidth or y1 + dy >= source.cellHeight then
-    S.status = "Cannot nudge selection outside the map"
+    S.status = "Selection is at the map edge"
     return
   end
-  if not copySelection(S, source) then return end
+  local clip = captureSelection(S, source)
+  if not clip then return end
   App.beginEditBatch()
   clearSelections(S, source, App, true)
-  pasteSelection(S, source, App, x0 + dx, y0 + dy, true)
+  writeSelection(S, source, App, clip, x0 + dx, y0 + dy)
   App.endEditBatch()
+  S.status = "Moved selected cells"
+end
+
+local function moveSelectionOutline(S, source, dx, dy)
+  for i, rect in ipairs(S.builderSelections) do
+    S.builderSelections[i] = MapSelection.adjust(rect, "move", dx, dy, source.cellWidth, source.cellHeight)
+  end
 end
 
 local function sourceAtCell(S, source, x, y)
@@ -933,11 +1014,12 @@ local function drawChecker(x, y, size)
   love.graphics.rectangle("fill", x + half, y + half, half, half)
 end
 
-local function drawSelections(S, source)
+local function drawSelections(S, moveX, moveY)
   local adjusting=S._builderDrag and S._builderDrag.selectionIndex
   for index, rect in ipairs(S.builderSelections or {}) do
     if index==adjusting and S.builderRangeDraft then rect=S.builderRangeDraft end
     local x0, y0, x1, y1 = normalizedRect(rect)
+    x0, y0, x1, y1 = x0 + moveX, y0 + moveY, x1 + moveX, y1 + moveY
     love.graphics.setColor(0.25, 0.65, 1, 0.18)
     love.graphics.rectangle("fill", x0 * CELL, y0 * CELL,
       (x1 - x0 + 1) * CELL, (y1 - y0 + 1) * CELL)
@@ -959,6 +1041,27 @@ local function drawSelections(S, source)
     love.graphics.rectangle("fill", x0 * CELL, y0 * CELL,
       (x1 - x0 + 1) * CELL, (y1 - y0 + 1) * CELL)
   end
+end
+
+local function dragOffset(source, drag, x, y)
+  local dx = math.floor(x - drag.mouseX + 0.5)
+  local dy = math.floor(y - drag.mouseY + 0.5)
+  if drag.moveBounds then
+    local b = drag.moveBounds
+    dx = clamp(dx, -b.x0, source.cellWidth - 1 - b.x1)
+    dy = clamp(dy, -b.y0, source.cellHeight - 1 - b.y1)
+  end
+  return dx, dy
+end
+
+local function dragSelection(source, drag, x, y)
+  if drag.selectionIndex then
+    local dx, dy = dragOffset(source, drag, x, y)
+    return MapSelection.adjust(drag.original, drag.handle, dx, dy, source.cellWidth, source.cellHeight)
+  end
+  return {x0 = drag.x0, y0 = drag.y0,
+    x1 = clamp(math.floor(x), 0, source.cellWidth - 1),
+    y1 = clamp(math.floor(y), 0, source.cellHeight - 1)}
 end
 
 local function copyPathCells(cells)
@@ -1219,6 +1322,28 @@ local function drawCanvas(S, source, x, y, w, h, App)
   love.graphics.translate(-(S.builderCamX or 0), -(S.builderCamY or 0))
 
   local camX, camY = S.builderCamX or 0, S.builderCamY or 0
+  local cellX = ((Kit.mouseX - vx) / zoom + camX) / CELL
+  local cellY = ((Kit.mouseY - vy) / zoom + camY) / CELL
+  local selectionDrag = S._builderDrag
+  if selectionDrag and selectionDrag.tool == "select"
+      and (selectionDrag.source ~= source or S.builderTool ~= "select") then
+    S._builderDrag, S.builderRangeDraft = nil, nil
+    selectionDrag = nil
+  end
+  local moveX, moveY = 0, 0
+  local previewIndex
+  if selectionDrag and selectionDrag.moveBounds and not Kit.blockClicks then
+    moveX, moveY = dragOffset(source, selectionDrag, cellX, cellY)
+    if selectionDrag.moveTiles and (moveX ~= 0 or moveY ~= 0) then
+      local ranges = S.builderSelections
+      previewIndex = function(cx, cy)
+        local sx, sy = cx - moveX, cy - moveY
+        if MapSelection.contains(ranges, sx, sy) then return sy * source.cellWidth + sx + 1 end
+        if MapSelection.contains(ranges, cx, cy) then return 0 end
+        return cy * source.cellWidth + cx + 1
+      end
+    end
+  end
   local viewW, viewH = vw / zoom, vh / zoom
   local viewX0 = math.floor(camX / CELL) - 1
   local viewY0 = math.floor(camY / CELL) - 1
@@ -1243,9 +1368,11 @@ local function drawCanvas(S, source, x, y, w, h, App)
   -- One 32x32 block of Gen 2 border around this map — not the whole camera.
   local BORDER = 2
   local mapRec = S.project.maps and S.project.maps[source.id]
-  local borderTs = source.baseTileset or (mapRec and mapRec.tileset)
-  local borderDesc = borderTs
-    and resolveSource(LayeredMap.runtimeSourceId(borderTs))
+  local borderTs = (mapRec and mapRec._gen3Border or {}).pair or source.baseTileset
+    or (mapRec and mapRec.tileset)
+  local borderSource = (mapRec and mapRec._borderExplicit and mapRec._borderSource)
+    or LayeredMap.pngStyleSource(borderTs) or LayeredMap.runtimeSourceId(borderTs)
+  local borderDesc = resolveSource(borderSource)
   if borderDesc then
     local bx0 = math.max(viewX0, -BORDER)
     local by0 = math.max(viewY0, -BORDER)
@@ -1256,13 +1383,7 @@ local function drawCanvas(S, source, x, y, w, h, App)
         if cx < 0 or cy < 0
             or cx >= source.cellWidth or cy >= source.cellHeight then
           local tile = LayeredMap.borderCellTile(mapRec, cx, cy)
-          local desc = borderDesc
-          if mapRec and mapRec._borderExplicit and mapRec._borderSource then
-            desc = resolveSource(mapRec._borderSource) or desc
-          elseif mapRec and mapRec._gen3Border and mapRec._gen3Border.pair then
-            desc = resolveSource(LayeredMap.runtimeSourceId(mapRec._gen3Border.pair)) or desc
-          end
-          drawSourceTile(S, desc, tile, cx * CELL, cy * CELL, CELL, 1)
+          drawSourceTile(S, borderDesc, tile, cx * CELL, cy * CELL, CELL, 1)
         end
       end
     end
@@ -1273,9 +1394,10 @@ local function drawCanvas(S, source, x, y, w, h, App)
   for cy = y0, y1 do
     for cx = x0, x1 do
       local dx, dy = cx * CELL, cy * CELL
+      local index = previewIndex and previewIndex(cx, cy) or cy * source.cellWidth + cx + 1
       for _, layer in ipairs(source.layers or {}) do
         if layer.visible ~= false then
-          local ref = layer.cells[cy * source.cellWidth + cx + 1]
+          local ref = layer.cells[index]
           if ref then
             local tileSource = resolveSource(ref.source)
             drawSourceTile(S, tileSource, ref.tile, dx, dy, CELL,
@@ -1283,7 +1405,7 @@ local function drawCanvas(S, source, x, y, w, h, App)
           end
         end
       end
-      local bridge=(source.gen3Bridges or {})[cy*source.cellWidth+cx+1]
+      local bridge=(source.gen3Bridges or {})[index]
       if bridge then
         if bridge.tile then drawSourceTile(S,resolveSource(bridge.tile.source),bridge.tile.tile,dx,dy,CELL,1) end
         if S.builderTool=="bridge" then
@@ -1294,7 +1416,7 @@ local function drawCanvas(S, source, x, y, w, h, App)
       if (S.builderTool or "pencil") == "collision"
           or (S.builderTool or "") == "exits"
           or S.mapShowCollision then
-        local mode = source.collision[cy * source.cellWidth + cx + 1] or "solid"
+        local mode = source.collision[index] or "solid"
         local colors = {
           solid = { 1, 0.2, 0.2 }, walk = { 0.2, 1, 0.4 },
           grass = { 1, 0.2, 0.9 }, water = { 0.15, 0.55, 1 },
@@ -1321,7 +1443,7 @@ local function drawCanvas(S, source, x, y, w, h, App)
   end
   if dayNightPreview then
     require("Gen3DayNight").endPreview()
-    require("Gen3DayNight").drawMapNight(S, source, x0, y0, x1, y1, CELL)
+    require("Gen3DayNight").drawMapNight(S, source, x0, y0, x1, y1, CELL, previewIndex)
   end
   drawMapStencil(S, source)
   require("MapElevations").draw(S, source.id, camX, camY, viewW, viewH)
@@ -1350,7 +1472,7 @@ local function drawCanvas(S, source, x, y, w, h, App)
     require("MapNavigation3D").draw2D(source,map and map.warps,objects.objects(source))
   end
   if S.builderTool=="visual_height" then require("MapPreview3D").draw2D(source,x0,y0,x1,y1) end
-  drawSelections(S, source)
+  drawSelections(S, moveX, moveY)
   drawWarpNodes(S, source)
   if S.mapWorkspace then
     local Maps = require("Maps")
@@ -1409,18 +1531,14 @@ local function drawCanvas(S, source, x, y, w, h, App)
   local over = Kit.hit(vx, vy, vw, vh) and not S._builderScrollDrag and not require("Gen3DayNightPanel").mapBarHit(S)
   S._builderViewHit = over
   S._builderSelectViewport = {x=vx,y=vy,w=vw,h=vh}
-  local function mouseCell()
-    local worldX = (Kit.mouseX - vx) / zoom + (S.builderCamX or 0)
-    local worldY = (Kit.mouseY - vy) / zoom + (S.builderCamY or 0)
-    return math.floor(worldX / CELL), math.floor(worldY / CELL)
-  end
-  local cx, cy = mouseCell()
+  local cx, cy = math.floor(cellX), math.floor(cellY)
   local inMap = cx >= 0 and cy >= 0
     and cx < source.cellWidth and cy < source.cellHeight
   if over and inMap then
     S.builderHoverX, S.builderHoverY = cx, cy
+    S.builderHoverMap = source.id
     S._mapHoverCx, S._mapHoverCy = cx, cy
-  elseif not over then
+  else
     S._mapHoverCx, S._mapHoverCy = nil, nil
   end
 
@@ -1436,18 +1554,17 @@ local function drawCanvas(S, source, x, y, w, h, App)
   elseif tool == "elevation" and S.builderElevationMode == "rectangle" then tool = "elevation_rectangle" end
   local eventTool = EVENT_TOOL_BY_ID[tool]
   local panning = tool == "pan" or middle or space
-  if tool=="select" and over and not Kit.blockClicks and not S._builderDrag then
-    Kit.offerTooltip(vx,vy,vw,vh,"Drag inside a selection to move its outline; drag an edge or corner to resize. Shift-drag adds a range. Tiles stay in place.")
-  end
   local stencilReady = type(source.stencilImage) == "string"
     and source.stencilImage ~= ""
     and source.stencilVisible ~= false
+  local selectionHit = ctrl and tool == "select" and MapSelection.hit(S.builderSelections or {},
+    cellX, cellY, 6 * Kit.scale / zoom / CELL)
   local movingStencil = stencilReady and not panning
-    and (S.builderStencilMove or ctrl)
+    and (S.builderStencilMove or (ctrl and not selectionHit))
   local stencilDrag = S._builderDrag and S._builderDrag.stencil
   local stencilHandled = false
   if not Kit.blockClicks and (over or stencilDrag)
-      and (stencilDrag or (Kit.mouseDown and movingStencil)) then
+      and (stencilDrag or (Kit.mouseDown and movingStencil and not S._builderDrag)) then
     if Kit.mouseDown then
       if not stencilDrag then
         App.beginEditBatch()
@@ -1474,10 +1591,9 @@ local function drawCanvas(S, source, x, y, w, h, App)
     local ref, layerIndex = sourceAtCell(S, source, cx, cy)
     if ref then
       S.builderSourceId, S.builderTile = ref.source, ref.tile
-      S._builderRevealTile = ref.tile; S.builderPalette = "tiles"
+      S._builderRevealTile = ref.tile
       S.builderLayer = layerIndex
       clearStamp(S)
-      if tool == "picker" then S.builderTool = "pencil" end
       if LayeredMap.isRuntimeSource(ref.source) then
         S.mapPaletteTileset = LayeredMap.runtimeTilesetId(ref.source)
       end
@@ -1594,7 +1710,7 @@ local function drawCanvas(S, source, x, y, w, h, App)
       local ref, layerIndex = sourceAtCell(S, source, cx, cy)
       if ref then
         S.builderSourceId, S.builderTile = ref.source, ref.tile
-        S._builderRevealTile = ref.tile; S.builderPalette = "tiles"
+        S._builderRevealTile = ref.tile
         S.builderLayer = layerIndex
         clearStamp(S)
         S.builderTool = "pencil"
@@ -1626,26 +1742,24 @@ local function drawCanvas(S, source, x, y, w, h, App)
         local shift=love.keyboard.isDown("lshift") or love.keyboard.isDown("rshift")
         local index,handle
         if not shift then
-          index,handle=MapSelection.hit(S.builderSelections or {},
-            ((Kit.mouseX-vx)/zoom+(S.builderCamX or 0))/CELL,
-            ((Kit.mouseY-vy)/zoom+(S.builderCamY or 0))/CELL,6*Kit.scale/zoom/CELL)
+          index,handle=MapSelection.hit(S.builderSelections or {},cellX,cellY,6*Kit.scale/zoom/CELL)
         end
         if inMap or index then
           drag={range=true,tool="select",x0=cx,y0=cy,selectionIndex=index,
-            handle=handle,original=index and S.builderSelections[index],add=shift}
+            mouseX=cellX,mouseY=cellY,handle=handle,source=source,
+            original=index and S.builderSelections[index],add=shift}
+          if handle == "move" then
+            local x0, y0, x1, y1 = selectionBounds(S)
+            drag.moveBounds = {x0 = x0, y0 = y0, x1 = x1, y1 = y1}
+            drag.moveTiles = not ctrl
+          end
           S._builderDrag=drag
         end
       end
-      if drag then
-        if drag.selectionIndex then
-          S.builderRangeDraft=MapSelection.adjust(drag.original,drag.handle,
-            cx-drag.x0,cy-drag.y0,source.cellWidth,source.cellHeight)
-        else
-          S.builderRangeDraft={x0=drag.x0,y0=drag.y0,
-            x1=clamp(cx,0,source.cellWidth-1),y1=clamp(cy,0,source.cellHeight-1)}
-        end
+      if drag and not drag.moveBounds then
+        S.builderRangeDraft=dragSelection(source,drag,cellX,cellY)
         local x0,y0,x1,y1=MapSelection.bounds(S.builderRangeDraft)
-        S.status=string.format("Selection: %d x %d cells at %d, %d (outline only)",x1-x0+1,y1-y0+1,x0,y0)
+        S.status=string.format("Selection: %d x %d cells at %d, %d",x1-x0+1,y1-y0+1,x0,y0)
       end
     elseif inMap and (tool == "rectangle" or tool == "elevation_rectangle" or tool == "eraser" or tool == "visual_object") then
       if not S._builderDrag then
@@ -1684,9 +1798,18 @@ local function drawCanvas(S, source, x, y, w, h, App)
       if changed then App.markDirty() end
     end
   elseif S._builderDrag then
-    if S._builderDrag.range and S.builderRangeDraft then
+    if S._builderDrag.moveBounds then
+      if not Kit.blockClicks and not Kit.mouseDown then
+        if S._builderDrag.moveTiles then
+          moveSelectedTiles(S, source, moveX, moveY, App)
+        else
+          moveSelectionOutline(S, source, moveX, moveY)
+        end
+      end
+    elseif S._builderDrag.range and S.builderRangeDraft then
       local rect = S.builderRangeDraft
       if S._builderDrag.tool == "select" then
+        if not Kit.blockClicks then rect = dragSelection(source,S._builderDrag,cellX,cellY) end
         if S._builderDrag.selectionIndex then
           S.builderSelections[S._builderDrag.selectionIndex]=rect
         else
@@ -1745,20 +1868,8 @@ end
 
 -- Map and tileset browsers
 
-local function newMapTilesets(S)
-  local ids = sortedKeys(Generation.dataTilesets(S))
-  if #ids == 0 then
-    ids[1] = Generation.isGen2(S) and "TILESET_JOHTO" or "OVERWORLD"
-  end
-  return ids
-end
-
 local function beginNewMap(S)
-  local ids = newMapTilesets(S)
-  local selected = ids[1]
-  for _, id in ipairs(ids) do
-    if id == "OVERWORLD" or id == "TILESET_JOHTO" then selected = id; break end
-  end
+  local _, _, selected = LayeredMap.mapStyleChoices(S)
   S.builderNewMap = {
     id = "NEW_MAP", width = "20", height = "18", tileset = selected,
   }
@@ -1788,25 +1899,13 @@ local function drawNewMapForm(S, x, y, w, App)
   Kit.text("micro", "cells", x + 203 * Kit.scale, y + 5 * Kit.scale, PAL.muted)
   y = y + 30 * Kit.scale
 
-  local tilesets = newMapTilesets(S)
-  local selectedIndex = 1
-  for index, id in ipairs(tilesets) do
-    if id == draft.tileset then selectedIndex = index; break end
-  end
-  if Kit.stepper(x, y, 24 * Kit.scale, 24 * Kit.scale, "<",
-      { tooltip = "Previous tileset style" }) then
-    selectedIndex = ((selectedIndex - 2) % #tilesets) + 1
-    draft.tileset = tilesets[selectedIndex]
-  end
-  Kit.textCenter("micro", Kit.ellipsize("micro", draft.tileset, w - 56 * Kit.scale),
-    x + 28 * Kit.scale, y + 5 * Kit.scale, w - 56 * Kit.scale, PAL.heading)
-  Kit.offerTooltip(x + 28 * Kit.scale, y, w - 56 * Kit.scale, 24 * Kit.scale,
-    "Starting tileset. You can change this later")
-  if Kit.stepper(x + w - 24 * Kit.scale, y, 24 * Kit.scale, 24 * Kit.scale, ">",
-      { tooltip = "Next tileset style" }) then
-    selectedIndex = (selectedIndex % #tilesets) + 1
-    draft.tileset = tilesets[selectedIndex]
-  end
+  local ids, labels = LayeredMap.mapStyleChoices(S)
+  ChoicePicker.field(S, {
+    x = x, y = y, w = w, h = 24 * Kit.scale, current = draft.tileset,
+    ids = ids, labels = labels, title = "VISUAL STYLE",
+    tooltip = "Search game tilesets and imported PNGs for the starting tiles",
+    onPick = function(id) draft.tileset = id end,
+  })
   y = y + 31 * Kit.scale
 
   local width, height = tonumber(draft.width), tonumber(draft.height)
@@ -1817,12 +1916,13 @@ local function drawNewMapForm(S, x, y, w, App)
       kind = "good", enabled = validSize,
       tooltip = "Map dimensions must be even 16x16-cell values",
     }) then
-    local source = LayeredMap.createMap(
+    local source, err = LayeredMap.createMap(
       S, draft.id, width, height, draft.tileset)
+    if not source then S.status = "Create map failed: " .. tostring(err); return end
     S.builderNewMap = nil
     S.builderMapId = source.id
     S.builderLayer = 1
-    S.builderSourceId = LayeredMap.runtimeSourceId(source.baseTileset)
+    MapBuilder.useStartingBrush(S, source)
     S.builderSelections = {}
     S._builderDoFit = true
     App.markDirty()
@@ -1871,10 +1971,7 @@ local function drawMapList(S, x, y, w, h, App)
       S.builderLayer = 1
       S.builderSelections = {}
       local src = S.project.layeredMaps[id]
-      if src and src.baseTileset then
-        S.builderSourceId = LayeredMap.runtimeSourceId(src.baseTileset)
-        S.builderTile, S.builderTileOffset = 0, 0
-      end
+      if src then MapBuilder.useStartingBrush(S, src) end
       if S.builderWarpDraft and not S.project.layeredMaps[id] then
         if S.mapWorkspace then
           S.builderWarpDraft = nil
@@ -1934,6 +2031,8 @@ local function gen3TileImage(S, App, stem, imported, existing)
   end
   S.builderSourceId = source.id
   S.builderTile = existing and clamp(S.builderTile or 0, 0, source.count - 1) or 0
+  S._builderRevealTile = S.builderTile
+  clearStamp(S)
   App.markDirty()
   App.endEditBatch()
   S.status = string.format("%s %s — %d x %d tiles%s%s", existing and "Replaced" or "Imported", source.id,
@@ -1969,6 +2068,8 @@ local function importTileset(S, App)
         end
         S.builderSourceId = source.id
         S.builderTile = 0
+        S._builderRevealTile = 0
+        clearStamp(S)
         App.markDirty()
         S.status = string.format("Imported %s — %d tiles", source.id, source.count)
       end)
@@ -2043,40 +2144,34 @@ local function drawTilePalette(S, source, x, y, w, h, App)
 
   local ids = source and LayeredMap.sourceIds(S, source.id) or sortedKeys(
     S.project.mapTileSources)
-  local preferred = source and source.baseTileset
-    and LayeredMap.runtimeSourceId(source.baseTileset)
+  local preferred = source and LayeredMap.startingSourceId(source)
   if not S.builderSourceId or not LayeredMap.sourceDescriptor(S, S.builderSourceId) then
     S.builderSourceId = (preferred and LayeredMap.sourceDescriptor(S, preferred)
       and preferred) or ids[1]
   end
   local sy = y + 34 * Kit.scale
-  local sourceIndex = 1
-  for index, id in ipairs(ids) do
-    if id == S.builderSourceId then sourceIndex = index; break end
+  local labels = {}
+  local gen3 = Generation.isGen3(S)
+  for _, id in ipairs(ids) do
+    local pair = LayeredMap.runtimeTilesetId(id)
+    local sheet = S.project.mapTileSources[id]
+    labels[id] = sheet and ((sheet.name or id) .. " (imported PNG)")
+      or (pair and gen3 and require("Gen3Link").label(pair)) or pair or id
   end
-  if Kit.stepper(x + 8 * Kit.scale, sy, 26 * Kit.scale, 24 * Kit.scale, "<",
-      { tooltip = "Previous tileset source" }) and #ids > 0 then
-    sourceIndex = ((sourceIndex - 2) % #ids) + 1
-    S.builderSourceId, S.builderTile, S.builderTileOffset = ids[sourceIndex], 0, 0
-    clearStamp(S)
-  end
-  local sourceLabel = LayeredMap.sourceDescriptor(S, S.builderSourceId)
-  sourceLabel = sourceLabel and (sourceLabel.name or sourceLabel.id) or "No source"
-  Kit.textCenter("micro", Kit.ellipsize("micro", sourceLabel, w - 84 * Kit.scale),
-    x + 38 * Kit.scale, sy + 5 * Kit.scale, w - 76 * Kit.scale, PAL.heading)
-  if Kit.stepper(x + w - 34 * Kit.scale, sy, 26 * Kit.scale, 24 * Kit.scale, ">",
-      { tooltip = "Next tileset source" }) and #ids > 0 then
-    sourceIndex = (sourceIndex % #ids) + 1
-    S.builderSourceId, S.builderTile, S.builderTileOffset = ids[sourceIndex], 0, 0
-    clearStamp(S)
-  end
-
-  Kit.text("micro", string.format("source %d / %d", sourceIndex, #ids),
-    x + 10 * Kit.scale, sy + 25 * Kit.scale, PAL.faint)
+  ChoicePicker.field(S, {
+    x = x + 8 * Kit.scale, y = sy, w = w - 16 * Kit.scale, h = 24 * Kit.scale,
+    current = S.builderSourceId, ids = ids, labels = labels, title = "TILESETS",
+    emptyLabel = "No tileset", tooltip = "Search game tilesets and imported PNGs",
+    onPick = function(id)
+      if id == S.builderSourceId then return end
+      S.builderSourceId, S.builderTile, S._builderRevealTile = id, 0, 0
+      clearStamp(S)
+    end,
+  })
 
   local descriptor = LayeredMap.sourceDescriptor(S, S.builderSourceId)
   S.builderPalette = S.builderPalette or "tiles"
-  local palY = sy + 42 * Kit.scale
+  local palY = sy + 30 * Kit.scale
   local chipW = (w - 20 * Kit.scale) / 2
   if Kit.chip(x + 8 * Kit.scale, palY, chipW - 2 * Kit.scale, 22 * Kit.scale, "Tiles",
       S.builderPalette == "tiles", PAL.blue, PAL.steel,
@@ -2126,8 +2221,9 @@ local function drawTilePalette(S, source, x, y, w, h, App)
   local offset = clamp(S[scrollKey] or 0, 0, math.max(0, scrollCount - perPage))
   offset = Kit.scroll(x + 8 * Kit.scale, gridY, w - 16 * Kit.scale, gridH,
     offset, scrollCount, perPage, columns, scrollKey)
-  if S._builderRevealTile ~= nil and not assembly then
+  if S._builderRevealTile ~= nil then
     local index=S._builderRevealTile
+    if assembly and runtime then index = math.floor(index / 4) end
     if uniqueTiles then
       for i,tile in ipairs(uniqueTiles) do if tile==S._builderRevealTile then index=i-1;break end end
     end
@@ -2238,7 +2334,10 @@ local function drawTilePalette(S, source, x, y, w, h, App)
     if Kit.button(x+8*Kit.scale,fy,w-20*Kit.scale,24*Kit.scale,"Use selection as border",{tooltip="Use selected tiles, including imported PNG tiles, as the repeating map border"}) then
       local map=S.project.maps[S.builderMapId]
       if map then
-        if S.builderStamp and S.builderStamp.cells then LayeredMap.setBorderFromStamp(map,S.builderSourceId,S.builderStamp.cells)
+        if Generation.isGen3(S) then
+          local cells, id = stampCells(S)
+          require("Gen3Map").setBorderFromBrush(S.project, S.builderMapId, id, cells)
+        elseif S.builderStamp and S.builderStamp.cells then LayeredMap.setBorderFromStamp(map,S.builderSourceId,S.builderStamp.cells)
         else LayeredMap.setExplicitBorder(map,S.builderSourceId,S.builderTile) end
         App.markDirty();S.status="Map border updated"
       end
@@ -2329,6 +2428,29 @@ local function drawTilePalette(S, source, x, y, w, h, App)
 end
 
 -- Toolbars and property panes
+
+local function useTool(S, tool)
+  S.builderTool = tool.id
+  if tool.id == "elevation" then
+    S.mapShowElevations = true
+    S.mapShowNeighbors = true
+  end
+  S.builderRangeDraft = nil
+  if tool.id ~= "warp" then S.builderWarpDraft = nil end
+  if tool.mapTool == "warp" then S.builderPane = "warps" end
+  if tool.mapTool == "hidden_item" then S.mapSection = "hidden"
+  elseif tool.mapTool == "sign" then S.mapSection = "signs"
+  elseif tool.mapTool then S.mapSection = "objects" end
+  if tool.mapTool and tool.mapTool ~= "warp" then
+    S.builderPane = "details"
+  end
+  if tool.id == "trigger" then S.builderShowScript = true end
+  if tool.id == "path" then seedBuilderPath(S) end
+end
+
+local function selectAll(S, source)
+  S.builderSelections = {{x0 = 0, y0 = 0, x1 = source.cellWidth - 1, y1 = source.cellHeight - 1}}
+end
 
 local function drawToolbar(S, source, x, y, w, App)
   local s = Kit.scale
@@ -2431,24 +2553,10 @@ local function drawToolbar(S, source, x, y, w, App)
       toolY = toolY + 29 * s
       tx = x + 50 * s
     end
+    local tip = tool.key and (tool.label .. " (" .. tool.key:upper() .. ") — " .. tool.tip) or tool.tip
     if Kit.chip(tx, toolY, bw, 26 * s, tool.label,
-        (S.builderTool or "pencil") == tool.id, PAL.blue, PAL.steel, tool.tip) then
-      S.builderTool = tool.id
-      if tool.id == "elevation" then
-        S.mapShowElevations = true
-        S.mapShowNeighbors = true
-      end
-      S.builderRangeDraft = nil
-      if tool.id ~= "warp" then S.builderWarpDraft = nil end
-      if tool.mapTool == "warp" then S.builderPane = "warps" end
-      if tool.mapTool == "hidden_item" then S.mapSection = "hidden"
-      elseif tool.mapTool == "sign" then S.mapSection = "signs"
-      elseif tool.mapTool then S.mapSection = "objects" end
-      if tool.mapTool and tool.mapTool ~= "warp" then
-        S.builderPane = "details"
-      end
-      if tool.id == "trigger" then S.builderShowScript = true end
-      if tool.id == "path" then seedBuilderPath(S) end
+        (S.builderTool or "pencil") == tool.id, PAL.blue, PAL.steel, tip) then
+      useTool(S, tool)
     end
     tx = tx + bw + 3 * s
   end
@@ -2934,7 +3042,8 @@ local function drawToolbar(S, source, x, y, w, App)
     barBottom = modeY + 42 * s
   elseif (S.builderTool or "pencil") == "select" then
     local count = #(S.builderSelections or {})
-    Kit.text("micro", string.format("%d selected range(s)", count),
+    Kit.text("micro", count == 0 and "Drag to select, or press an arrow key over the map"
+      or string.format("%d selected range(s) · arrows move tiles", count),
       x, barY + 5 * Kit.scale, PAL.muted)
     local actionX, actionY = x, barY + 27 * s
     local function slot(width)
@@ -2948,31 +3057,28 @@ local function drawToolbar(S, source, x, y, w, App)
     end
     local bx, by = slot(34 * s)
     if Kit.button(bx, by, 34 * s, 24 * s,
-        "All", { kind = "accent", tooltip = "Select every cell on this map" }) then
-      S.builderSelections = { { x0 = 0, y0 = 0,
-        x1 = source.cellWidth - 1, y1 = source.cellHeight - 1 } }
+         "All", { kind = "accent", tooltip = "Select every cell on this map (Ctrl+A)" }) then
+      selectAll(S, source)
     end
     bx, by = slot(48 * s)
     if Kit.button(bx, by, 48 * s, 24 * s,
         "Copy", { kind = "accent", enabled = count > 0,
-          tooltip = "Copy the selected cells" }) then
+           tooltip = "Copy the selected cells (Ctrl+C)" }) then
       copySelection(S, source)
     end
     bx, by = slot(50 * s)
     if Kit.button(bx, by, 50 * s, 24 * s,
         "Paste", { kind = "good", enabled = S.builderClip ~= nil,
-          tooltip = "Paste at the selection origin, or the hovered cell" }) then
-      local x0, y0 = selectionBounds(S)
-      pasteSelection(S, source, App,
-        x0 or S.builderHoverX or 0, y0 or S.builderHoverY or 0)
+           tooltip = "Paste at the selection origin, or at the pointer with Ctrl+V" }) then
+      pasteSelection(S, source, App, false)
     end
     for _, move in ipairs({ { "<", -1, 0 }, { ">", 1, 0 },
         { "^", 0, -1 }, { "v", 0, 1 } }) do
       bx, by = slot(24 * s)
       if Kit.button(bx, by, 24 * s, 24 * s, move[1],
           { kind = "ghost", enabled = count > 0,
-            tooltip = "Nudge selected cells" }) then
-        nudgeSelection(S, source, move[2], move[3], App)
+             tooltip = "Move the selected cells one tile" }) then
+        moveSelectedTiles(S, source, move[2], move[3], App)
       end
     end
     for _,direction in ipairs({-1,1}) do
@@ -2994,7 +3100,7 @@ local function drawToolbar(S, source, x, y, w, App)
     bx, by = slot(78 * s)
     if Kit.button(bx, by, 78 * s, 24 * s,
         "Clear tiles", { kind = "danger", enabled = count > 0,
-          tooltip = "Erase the active layer inside every selected range" }) then
+           tooltip = "Erase tiles across all layers inside the selected ranges" }) then
       clearSelections(S, source, App)
     end
     bx, by = slot(68 * s)
@@ -3811,13 +3917,46 @@ function MapBuilder.keypressed(S, key, App)
   local source = mapSource(S)
   if not source then return false end
   if Kit.focus then return false end
-  if key=="escape" and S._builderDrag and S._builderDrag.tool=="select" then
-    S._builderDrag=nil;S.builderRangeDraft=nil
-    S.status="Selection adjustment cancelled"
+  if S._builderDrag and S._builderDrag.tool == "select" then
+    if key == "escape" then
+      S._builderDrag, S.builderRangeDraft = nil, nil
+      S.status = "Selection drag cancelled"
+    end
     return true
   end
   local ctrl = love.keyboard.isDown("lctrl") or love.keyboard.isDown("rctrl")
     or love.keyboard.isDown("lgui") or love.keyboard.isDown("rgui")
+  local selecting = S.mapEditMode ~= "events" and S.builderTool == "select"
+  local move = SELECTION_ARROWS[key]
+  if selecting and move then
+    if S._builderDrag then return true end
+    local x0, y0, x1, y1 = selectionBounds(S)
+    if not x0 then
+      if S.builderHoverMap ~= source.id or S._mapHoverCx == nil then return false end
+      S.builderSelections = {{x0 = S.builderHoverX, y0 = S.builderHoverY,
+        x1 = S.builderHoverX, y1 = S.builderHoverY}}
+      return true
+    end
+    if ctrl then
+      local dx = clamp(move[1], -x0, source.cellWidth - 1 - x1)
+      local dy = clamp(move[2], -y0, source.cellHeight - 1 - y1)
+      moveSelectionOutline(S, source, dx, dy)
+    else
+      moveSelectedTiles(S, source, move[1], move[2], App)
+    end
+    return true
+  end
+  if not ctrl and S.mapEditMode ~= "events" and not love.keyboard.isDown("lalt", "ralt") then
+    local tool = TOOL_SHORTCUTS[key]
+    if tool and not S._builderDrag and not S._builderStroke and not S._assemblyDrag then
+      useTool(S, tool)
+      return true
+    end
+  end
+  if selecting and ctrl and key == "a" then
+    selectAll(S, source)
+    return true
+  end
   if ctrl and (key == "c" or key == "v") then
     if S.mapEditMode == "events" then
       local Maps = require("Maps")
@@ -3832,9 +3971,7 @@ function MapBuilder.keypressed(S, key, App)
     elseif key == "c" then
       copySelection(S, source)
     else
-      local x0, y0 = selectionBounds(S)
-      pasteSelection(S, source, App,
-        x0 or S.builderHoverX or 0, y0 or S.builderHoverY or 0)
+      pasteSelection(S, source, App, true)
     end
     return true
   end
@@ -3848,6 +3985,9 @@ function MapBuilder.keypressed(S, key, App)
   elseif key == "escape" and S.builderWarpDraft then
     S.builderWarpDraft = nil
     S.status = "Warp placement cancelled"
+    return true
+  elseif key == "escape" and selecting and #(S.builderSelections or {}) > 0 then
+    S.builderSelections = {}
     return true
   end
   return false

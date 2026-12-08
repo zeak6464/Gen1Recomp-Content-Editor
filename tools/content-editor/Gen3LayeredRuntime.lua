@@ -67,6 +67,35 @@ return "  local collisionModes="..encode(C.modes).."\n  local paintedCollision="
     local okAnim,NativeAnim=pcall(require,"src.core.game3.tileset_anim")
     local renderNative
     local frameClock=0
+    local function sheetImage(id)
+      if images[id] == nil then
+        local source=assert(layered.sources[id],"Missing tile source "..id)
+        -- Baked sheets carry their pixels; older mods load the PNG.
+        local ok,loaded=pcall(function()
+          if source.pixels then return love.graphics.newImage(tilePixels.imageData(source.pixels)) end
+          return mod.assets:image(source.image)
+        end)
+        images[id]=ok and loaded or false
+        if images[id] then images[id]:setFilter("nearest","nearest")
+        else print("[editor layers] tile sheet "..id.." can't be drawn: "..tostring(loaded)) end
+      end
+      return images[id]
+    end
+    local outsidePairs={}
+    for id in pairs(layered.outsidePng or {}) do
+      local image=sheetImage(id)
+      if image then
+        local source=layered.sources[id]
+        local count=source.count
+        local cols=source.columns or math.floor(image:getWidth()/16)
+        local midToSlot={}
+        for mid=0,count-1 do midToSlot[mid]=mid end
+        local pair="editor_png_"..mod.id.."_"..id
+        T._pairs[pair]={image=image,cols=cols,rows=math.ceil(count/cols),
+          midToSlot=midToSlot,midCount=count,quads={},layered=true}
+        outsidePairs[pair]=true
+      end
+    end
     -- FireRed banks are keyed by kind with .mids; Emerald ("rse") banks are a
     -- list whose tile ids live in .row and whose current frame is bank.frame.
     local function nativeFrame(anim,kind)
@@ -128,23 +157,7 @@ return "  local collisionModes="..encode(C.modes).."\n  local paintedCollision="
 
       elseif not over or ref.bridge then
         local source=assert(layered.sources[ref.source],"Missing tile source "..ref.source)
-        local image=images[ref.source]
-        if image==nil then
-          -- Baked sheets (TilePixels) carry their pixels; older ones load the
-          -- PNG. A sheet whose PNG is gone draws nothing (once logged) rather
-          -- than stopping every map after this one.
-          local ok,loaded=pcall(function()
-            if source.pixels then return love.graphics.newImage(tilePixels.imageData(source.pixels)) end
-            return mod.assets:image(source.image)
-          end)
-          if ok and loaded then
-            image=loaded;image:setFilter("nearest","nearest")
-          else
-            image=false
-            print("[editor layers] tile sheet "..tostring(ref.source).." can't be drawn: "..tostring(loaded))
-          end
-          images[ref.source]=image
-        end
+        local image=sheetImage(ref.source)
         if not image then return end
         local columns=source.columns or math.floor(image:getWidth()/16)
         local quads=sourceQuads[ref.source]
@@ -349,10 +362,12 @@ return "  local collisionModes="..encode(C.modes).."\n  local paintedCollision="
         cells[index]={mid=mid,coll=coll,elev=(source.gen3Elevation or {})[index] or (mode=="water" and 0 or 3)}
       end
       local border=source.gen3Border or {width=1,height=1,mids={0}}
+      local borderPair=border.pair or source.baseTileset
+      local borderSource=borderPair:match("^@png:(.+)$") or ("@runtime:"..borderPair)
       local borderMids={}
       for i,mid in ipairs(border.mids) do
         borderMids[i]=#slots
-        slots[#slots+1]={{source="@runtime:"..(border.pair or source.baseTileset),tile=mid,opacity=1}}
+        slots[#slots+1]={{source=borderSource,tile=mid,opacity=1}}
       end
       -- Native interior scripts read and write ROM metatile IDs (the labs
       -- restore their floors on entry). Keep those IDs when the room uses a
@@ -480,6 +495,7 @@ return "  local collisionModes="..encode(C.modes).."\n  local paintedCollision="
       -- a game atlas. Released, the map has no tiles any more (the field view
       -- falls back to the Gen 2 atlas) -- so every one of them stays.
       for p in pairs(byPair) do held[p]=true end
+      for p in pairs(outsidePairs) do held[p]=true end
       for p in pairs(keep or {}) do
         held[p]=true
         local entry=byPair[p]

@@ -1,6 +1,7 @@
 -- Exact RGBA deduplication of authored 16x16 PNG sources. Native ROM
 -- metatiles are deliberately outside this operation.
 local M={}
+local pngStyleSource = require("LayeredMap").pngStyleSource
 local function copy(v)
   if type(v)~="table" then return v end
   local out={};for k,x in pairs(v) do out[k]=copy(x) end;return out
@@ -19,11 +20,15 @@ function M.sourcesForMaps(project,selected)
   local ids={}
   local function add(id) if (project.mapTileSources or {})[id] then ids[id]=true end end
   for id in pairs(selected) do
-    for _,layer in ipairs(((project.layeredMaps or {})[id] or {}).layers or {}) do
+    local map = (project.layeredMaps or {})[id] or {}
+    for _,layer in ipairs(map.layers or {}) do
       for _,ref in pairs(layer.cells or {}) do add(ref.source) end
     end
+    add((map.startingTile or {}).source)
+    add(pngStyleSource((map.gen3Border or {}).pair))
     add(((project.maps or {})[id] or {})._borderSource)
-    for _,bridge in pairs(((project.layeredMaps or {})[id] or {}).gen3Bridges or {}) do if bridge.tile then add(bridge.tile.source) end end
+    for _,bridge in pairs(map.gen3Bridges or {}) do if bridge.tile then add(bridge.tile.source) end end
+    for _,cell in pairs(((project.gen3VoidMaps or {})[id] or {}).cells or {}) do add(pngStyleSource(cell.p)) end
   end
   return keys(ids)
 end
@@ -125,11 +130,21 @@ function M.apply(S,plan,App)
     local mapped=assert(mapping[old.tile],"Reference outside source: "..old.source)
     local result=copy(old);result.source=mapped.group.id;result.tile=mapped.tile;return result
   end
+  local function border(record, pairKey, midsKey)
+    local id = record and pngStyleSource(record[pairKey])
+    local mapping = id and plan.remap[id]
+    if not mapping then return end
+    for i, mid in ipairs(record[midsKey]) do record[midsKey][i] = assert(mapping[mid]).tile end
+    record[pairKey] = "@png:" .. mapping[0].group.id
+  end
   for _,map in pairs(p.layeredMaps or {}) do
     for _,layer in ipairs(map.layers or {}) do for index,cell in pairs(layer.cells or {}) do layer.cells[index]=ref(cell) end end
     for _,bridge in pairs(map.gen3Bridges or {}) do bridge.tile=ref(bridge.tile) end
+    map.startingTile = ref(map.startingTile)
+    border(map.gen3Border, "pair", "mids")
   end
   for _,map in pairs(p.maps or {}) do
+    border(map._gen3Border, "pair", "mids")
     local mapping=plan.remap[map._borderSource]
     if mapping then
       local function tile(value) return value~=nil and assert(mapping[value],"Invalid border tile").tile or nil end
@@ -137,6 +152,19 @@ function M.apply(S,plan,App)
       for _,cell in ipairs(map._borderCells or {}) do cell.tile=tile(cell.tile) end
       map._borderSource=mapping[0].group.id
     end
+  end
+  for _, record in pairs(p.gen3Borders or {}) do border(record, "borderPair", "borderMids") end
+  for _, record in pairs(p.gen3VoidMaps or {}) do
+    for _, cell in pairs(record.cells or {}) do
+      local id = pngStyleSource(cell.p)
+      local mapping = id and plan.remap[id]
+      if mapping then
+        local tile = assert(mapping[cell.m])
+        cell.m, cell.p = tile.tile, "@png:" .. tile.group.id
+      end
+    end
+    local id = pngStyleSource(record.pair)
+    if id and plan.remap[id] then record.pair = "@png:" .. plan.remap[id][0].group.id end
   end
   for _,bucket in ipairs({p.mapStamps or {},p.mapAssemblies or {}}) do
     for _,stamp in pairs(bucket) do
@@ -155,7 +183,7 @@ function M.apply(S,plan,App)
   App.beginEditBatch()
   S.project=p
   S.builderSourceId=plan.groups[1].id;S.builderTile=0;S.builderTileOffset=0
-  S.builderStamp=nil;S.builderClip=nil
+  S.builderStamp=nil
   -- Rebind existing editor aliases only; FireRed's native maps use a
   -- different coordinate scale and must not be replaced by editor records.
   for _,name in ipairs({"maps","gen2Maps","_editorMaps"}) do

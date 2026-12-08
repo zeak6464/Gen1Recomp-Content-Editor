@@ -110,6 +110,41 @@ function LayeredMap.runtimeTilesetId(sourceId)
   return sourceId:sub(#RUNTIME_PREFIX + 1)
 end
 
+function LayeredMap.pngStyleSource(style)
+  return type(style) == "string" and style:match("^@png:(.+)$") or nil
+end
+
+function LayeredMap.addPngStyles(S, ids, labels)
+  for _, id in ipairs(sortedKeys(S.project and S.project.mapTileSources)) do
+    local source = S.project.mapTileSources[id]
+    local style = "@png:" .. id
+    ids[#ids + 1] = style
+    labels[style] = (source.name or id) .. " (imported PNG)"
+  end
+end
+
+function LayeredMap.mapStyleChoices(S)
+  local generation = require("Generation")
+  local tilesets = {}
+  for _, bucket in ipairs({generation.dataTilesets(S), (S.project or {}).tilesets or {},
+      (S.project or {}).gen3TilesetCopies or {}}) do
+    for id in pairs(bucket) do tilesets[id] = true end
+  end
+  local ids, labels = sortedKeys(tilesets), {}
+  local default = generation.isGen2(S) and "TILESET_JOHTO" or "OVERWORLD"
+  if #ids == 0 then ids[1] = default end
+  if not tilesets[default] then default = ids[1] end
+  if generation.isGen3(S) then
+    for _, pair in ipairs(ids) do labels[pair] = require("Gen3Link").label(pair) end
+  end
+  LayeredMap.addPngStyles(S, ids, labels)
+  return ids, labels, default
+end
+
+function LayeredMap.startingSourceId(source)
+  return source.startingTile and source.startingTile.source or LayeredMap.runtimeSourceId(source.baseTileset)
+end
+
 -- Map void is a 32x32 (2x2 of 16x16). One explicit tile repeats; two
 -- tiles (or a small stamp) wrap around the room.
 function LayeredMap.borderCellTile(map, cellX, cellY)
@@ -307,21 +342,32 @@ end
 function LayeredMap.createMap(S, wantedId, cellWidth, cellHeight, tilesetId)
   local project = ensureProject(assert(S.project, "no project"))
   local gen3=require("Generation").isGen3(S)
-  local prefix=require("Generation").gen3MapPrefix(S)
-  if gen3 and not tostring(wantedId):match("^"..prefix) then wantedId=prefix..tostring(wantedId or "NEW_MAP") end
+  if gen3 then
+    local prefix = require("Generation").gen3MapPrefix(S)
+    if not tostring(wantedId):match("^" .. prefix) then
+      wantedId = prefix .. tostring(wantedId or "NEW_MAP")
+    end
+  end
   local id = uniqueMapId(S, wantedId)
   local width = math.max(2, math.floor(tonumber(cellWidth) or 20))
   local height = math.max(2, math.floor(tonumber(cellHeight) or 18))
   if width % 2 ~= 0 then width = width + 1 end
   if height % 2 ~= 0 then height = height + 1 end
   tilesetId = tilesetId or "OVERWORLD"
+  local pngSource = LayeredMap.pngStyleSource(tilesetId)
+  if pngSource then
+    if not project.mapTileSources[pngSource] then return nil, "Imported tileset is missing" end
+    local _, _, default = LayeredMap.mapStyleChoices(S)
+    tilesetId = default
+  end
 
   local cells, collision = {}, {}
+  local initialRef = (pngSource or gen3)
+    and internCellRef({source = pngSource or LayeredMap.runtimeSourceId(tilesetId), tile = 0})
   for y = 0, height - 1 do
     for x = 0, width - 1 do
       local index = y * width + x + 1
-      cells[index] = gen3 and {source=LayeredMap.runtimeSourceId(tilesetId),tile=0}
-        or defaultRuntimeRef(tilesetId, x, y, 0)
+      cells[index] = initialRef or defaultRuntimeRef(tilesetId, x, y, 0)
       collision[index] = "walk"
     end
   end
@@ -331,6 +377,7 @@ function LayeredMap.createMap(S, wantedId, cellWidth, cellHeight, tilesetId)
     cellWidth = width,
     cellHeight = height,
     baseTileset = tilesetId,
+    startingTile = pngSource and initialRef or nil,
     layers = {
       {
         id = "ground", name = "Ground", visible = true, export = true,
@@ -642,8 +689,8 @@ function LayeredMap.resize(source, newWidth, newHeight, anchor)
         if oldIndex(x,y) then
           cells[y * width + x + 1] = layer.cells[oldIndex(x,y)]
         elseif layerIndex == 1 then
-          cells[y * width + x + 1] = source.gen3Collision
-            and {source=LayeredMap.runtimeSourceId(source.baseTileset),tile=0}
+          cells[y * width + x + 1] = source.startingTile or (source.gen3Collision
+            and {source=LayeredMap.runtimeSourceId(source.baseTileset),tile=0})
             or defaultRuntimeRef(source.baseTileset, x, y, 0)
         end
       end

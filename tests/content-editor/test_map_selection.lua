@@ -19,4 +19,7 @@ equal(M.adjust(r,"e",-100,0,20,20),{x0=2,y0=3,x1=2,y1=8})
 equal(M.adjust({x0=6,y0=8,x1=2,y1=3},"n",0,2,20,20),{x0=2,y0=5,x1=6,y1=8})
 equal(r,{x0=2,y0=3,x1=6,y1=8})
 assert(M.hit({r,r},4,6,.2)==2,"Topmost range should receive the gesture")
+local ranges={{x0=2,y0=2,x1=0,y1=1},{x0=4,y0=2,x1=4,y1=2}}
+assert(M.contains(ranges,0,1) and M.contains(ranges,4,2),"Preview should include both ranges")
+assert(not M.contains(ranges,3,2),"Preview should leave the gap between ranges intact")
 print("PASS: selection handles, move, resize, map bounds and small/reversed ranges")

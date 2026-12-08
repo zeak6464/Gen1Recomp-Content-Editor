@@ -126,8 +126,32 @@ function M.paint(project, id, layout, x, y, cell)
 end
 
 -- Borders repeat outside the map and always remain blocked.
+function M.explicitBorder(map)
+  if not (map and map._borderExplicit and map._borderSource) then return nil end
+  local L = require("LayeredMap")
+  local cells = map._borderCells or {}
+  local first = cells[1] or {tile = map._borderTile}
+  local left, top = first.dx or 0, first.dy or 0
+  local right, bottom = left, top
+  for _, cell in ipairs(cells) do
+    local x, y = cell.dx or 0, cell.dy or 0
+    left, top = math.min(left, x), math.min(top, y)
+    right, bottom = math.max(right, x), math.max(bottom, y)
+  end
+  local width, height = right - left + 1, bottom - top + 1
+  local mids = {}
+  for i = #cells, 1, -1 do
+    local cell = cells[i]
+    local x, y = (cell.dx or 0) - left, (cell.dy or 0) - top
+    mids[y * width + x + 1] = tonumber(cell.tile) or 0
+  end
+  for i = 1, width * height do mids[i] = mids[i] or tonumber(first.tile) or 0 end
+  return {borderWidth = width, borderHeight = height, borderMids = mids,
+    borderPair = L.runtimeTilesetId(map._borderSource) or ("@png:" .. map._borderSource)}
+end
+
 function M.borderLayout(project,id,base)
-  local border=(project.gen3Borders or {})[id] or base
+  local border=M.explicitBorder((project.maps or {})[id]) or (project.gen3Borders or {})[id] or base
   local layout={width=border.borderWidth,height=border.borderHeight,pair=border.borderPair or base.borderPair or base.pair}
   function layout:cellAt(x,y)
     return {mid=border.borderMids[y*self.width+x+1] or 0,coll=255,elev=0}
@@ -142,7 +166,33 @@ local function syncBorder(project,id)
   local source=(project.layeredMaps or {})[id]
   local map=(project.maps or {})[id]
   if source then source.gen3Border=value end
-  if map then map._gen3Border=require("src.mods.Merge").deepCopy(value) end
+  if map then
+    map._gen3Border=require("src.mods.Merge").deepCopy(value)
+    map._borderExplicit, map._borderSource, map._borderTile, map._borderTile2, map._borderCells = nil, nil, nil, nil, nil
+  end
+end
+
+local function storeBorder(project,id,border)
+  project.gen3Borders=project.gen3Borders or {}
+  project.gen3Borders[id]=border
+  syncBorder(project,id)
+  return true
+end
+
+local function pattern(layout, pair, reset)
+  local mids = {}
+  for y = 0, layout.height - 1 do
+    for x = 0, layout.width - 1 do
+      mids[#mids + 1] = reset and 0 or layout:cellAt(x,y).mid
+    end
+  end
+  return {borderPair = pair, borderWidth = layout.width, borderHeight = layout.height, borderMids = mids}
+end
+
+function M.setBorderFromBrush(project, id, sourceId, cells)
+  local border = {}
+  require("LayeredMap").setBorderFromStamp(border, sourceId, cells)
+  return storeBorder(project, id, M.explicitBorder(border))
 end
 
 function M.setBorderTileset(project,id,base,pair)
@@ -150,12 +200,8 @@ function M.setBorderTileset(project,id,base,pair)
   assert(type(pair)=="string" and pair~="","Choose a border tileset")
   local old=M.borderLayout(project,id,base)
   if old.pair==pair then return false end
-  project.gen3Borders=project.gen3Borders or {}
-  local border=project.gen3Borders[id] or {borderWidth=base.borderWidth,borderHeight=base.borderHeight,
-    borderMids=require("src.mods.Merge").deepCopy(base.borderMids)}
-  border.borderPair=pair;project.gen3Borders[id]=border
-  syncBorder(project,id)
-  return true
+  local pngSource = require("LayeredMap").pngStyleSource
+  return storeBorder(project, id, pattern(old, pair, pngSource(pair) or pngSource(old.pair)))
 end
 
 function M.resizeBorder(project,id,base,width,height)
@@ -170,35 +216,41 @@ function M.resizeBorder(project,id,base,width,height)
   for y=0,height-1 do for x=0,width-1 do
     mids[y*width+x+1]=old:cellAt(x%old.width,y%old.height).mid
   end end
-  project.gen3Borders=project.gen3Borders or {}
-  project.gen3Borders[id]={borderPair=old.pair,borderWidth=width,borderHeight=height,borderMids=mids}
-  syncBorder(project,id)
-  return true
+  return storeBorder(project,id,{borderPair=old.pair,borderWidth=width,borderHeight=height,borderMids=mids})
+end
+
+function M.borderTileLimit(project, pair)
+  local id = type(pair) == "string" and pair:match("^@png:(.+)$")
+  if not id then return 1023 end
+  local sheet = (project.mapTileSources or {})[id]
+  return (sheet and sheet.count or 0) - 1
 end
 
 function M.paintBorder(project,id,base,x,y,mid)
   local layout=M.borderLayout(project,id,base)
   if x<0 or y<0 or x>=layout.width or y>=layout.height then return false end
-  assert(type(mid)=="number" and mid%1==0 and mid>=0 and mid<=1023,"Invalid border metatile")
+  assert(type(mid)=="number" and mid%1==0 and mid>=0 and mid<=M.borderTileLimit(project,layout.pair),"Invalid border tile")
   if layout:cellAt(x,y).mid==mid then return false end
-  project.gen3Borders=project.gen3Borders or {}
-  if not project.gen3Borders[id] then
-    project.gen3Borders[id]={borderPair=base.borderPair,borderWidth=base.borderWidth,borderHeight=base.borderHeight,
-      borderMids=require("src.mods.Merge").deepCopy(base.borderMids)}
-  end
-  project.gen3Borders[id].borderMids[y*layout.width+x+1]=mid
-  syncBorder(project,id)
-  return true
+  local map = (project.maps or {})[id]
+  local border = not (map and map._borderExplicit) and (project.gen3Borders or {})[id]
+    or pattern(layout, layout.pair)
+  border.borderMids[y*layout.width+x+1]=mid
+  return storeBorder(project,id,border)
 end
 
 function M.emit(project, encode, out)
-  for _,border in pairs(project.gen3Borders or {}) do
+  local nativeBorders = {}
+  for id,border in pairs(project.gen3Borders or {}) do
     for _,key in ipairs({"borderWidth","borderHeight"}) do
       local n=border[key];assert(type(n)=="number" and n%1==0 and n>=1 and n<=512,"Invalid border dimensions")
     end
     assert(type(border.borderMids)=="table" and #border.borderMids==border.borderWidth*border.borderHeight,"Invalid border pattern")
+    local max = M.borderTileLimit(project, border.borderPair)
     for _,mid in ipairs(border.borderMids) do
-      assert(type(mid)=="number" and mid%1==0 and mid>=0 and mid<=1023,"Invalid border metatile")
+      assert(type(mid)=="number" and mid%1==0 and mid>=0 and mid<=max,"Invalid border tile")
+    end
+    if not require("LayeredMap").pngStyleSource(border.borderPair) then
+      nativeBorders[id] = border
     end
   end
   for id,spec in pairs(project.gen3MapLayouts or {}) do
@@ -220,7 +272,7 @@ function M.emit(project, encode, out)
   if not next(terrain) then return end
   out[#out+1] = "  local terrain = " .. encode(terrain)
   out[#out+1] = "  local mapLayouts = " .. encode(project.gen3MapLayouts or {})
-  out[#out+1] = "  local borders = " .. encode(project.gen3Borders or {})
+  out[#out+1] = "  local borders = " .. encode(nativeBorders)
   out[#out+1] = [[  mod.events:on("game.ready", function(ctx)
     local maps = ctx.game and ctx.game.data and ctx.game.data.maps or {}
     local Layout = require("src.core.game3.layout_native")

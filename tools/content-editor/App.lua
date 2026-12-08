@@ -680,6 +680,7 @@ function App.openMod(path)
   end
   S.path = path
   S.project = State.ensureProjectFields(project)
+  S.builderClip = nil
   local manifest = require("src.link.Json").decode(ModIO.readText(path .. "/manifest.json") or "{}")
   ModIO.registerExternalMod(manifest and manifest.id or project.id, path)
   S.dirty = false
@@ -769,6 +770,7 @@ function App.createMod(id)
   end
   S.path = path
   S.project = projectOrErr
+  S.builderClip = nil
   S.dirty = false
   S.browseModId = id
   S._manifestFor = nil
@@ -2052,6 +2054,9 @@ function App.draw()
     Kit.blockClicks = true
   end
   RegList.clearNav(S)
+  if S.tab ~= "maps" and S.tab ~= "maps3d" and S._builderDrag and S._builderDrag.tool == "select" then
+    S._builderDrag, S.builderRangeDraft = nil, nil
+  end
   local panel = PANELS[S.tab]
   if require("Generation").isGen3(S) and S.tab ~= "project" and S.tab ~= "manifest"
       and S.tab ~= "code" and S.tab ~= "cart" and S.tab ~= "patches" and S.tab ~= "guides" and S.tab ~= "pokedex" then
@@ -2219,6 +2224,9 @@ function App.keypressed(key)
     return
   end
   -- Hovered scrollbar first; otherwise list selection / panel keys.
+  if (S.tab == "maps" or S.tab == "maps3d") and S.builderTool == "select"
+      and (key == "left" or key == "right" or key == "up" or key == "down")
+      and MapsWorkspace.keypressed(S, key, App) then return end
   if Kit.scrollKeypressed and Kit.scrollKeypressed(key) then return end
   if RegList.keypressed(S, key) then return end
   if (S.tab == "maps" or S.tab == "maps3d") and MapsWorkspace.keypressed then

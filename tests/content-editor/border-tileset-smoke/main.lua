@@ -15,7 +15,11 @@ function love.load()
   require("ModIO").ensureDirectory(path)
   assert(lib.PHYSFS_mount(path,"mods/native_integration",1)~=0)
   assert(require("ModIO").writeText(path.."/manifest.json",'{"id":"native_integration","name":"Border test","version":"1.0.0","entry":"main.lua","games":["'..game..'"]}'))
-  local data={};require("Gen3").load(data,function(p) return love.filesystem.read(game.."/"..p) end)
+  local decode=require("Gen3CacheBlob").decode
+  local data={};require("Gen3").load(data,function(p)
+    local rel=game.."/"..p
+    return decode(rel,love.filesystem.read(rel))
+  end)
   dofile(root.."/tests/content-editor/test_gen3_workspace.lua")(data,root,game)
   report("PASS: custom border tileset save/reload and runtime pixels")
   love.event.quit()

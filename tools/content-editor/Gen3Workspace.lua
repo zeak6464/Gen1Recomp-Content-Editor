@@ -254,6 +254,13 @@ function M.compile(S)
   -- Keep PNG tile sheets as pixel data, so the mod needs no image files.
   require("LayeredMap").bakeTileSources(S)
   p.gen3Layered=copy(p.layeredMaps or {})
+  for id, source in pairs(p.gen3Layered) do
+    local border = require("Gen3Map").explicitBorder(p.maps[id])
+    if border then
+      source.gen3Border = {pair = border.borderPair, width = border.borderWidth,
+        height = border.borderHeight, mids = border.borderMids}
+    end
+  end
   p.gen3TileSources=copy(p.mapTileSources or {})
   for _,source in pairs(p.gen3TileSources) do
     if type(source)=="table" then source._uniqueSig,source._uniqueTiles=nil,nil end

@@ -1,8 +1,16 @@
--- Selection geometry only: moving a marquee never changes map cells.
+-- Geometry shared by selection handles and tile movement.
 local M = {}
 local function clamp(n, lo, hi) return math.max(lo, math.min(hi, n)) end
 function M.bounds(r)
   return math.min(r.x0,r.x1),math.min(r.y0,r.y1),math.max(r.x0,r.x1),math.max(r.y0,r.y1)
+end
+
+function M.contains(rects, x, y)
+  for _, rect in ipairs(rects) do
+    local x0, y0, x1, y1 = M.bounds(rect)
+    if x >= x0 and y >= y0 and x <= x1 and y <= y1 then return true end
+  end
+  return false
 end
 
 -- Coordinates are fractional cells; the right/bottom edges lie one cell
