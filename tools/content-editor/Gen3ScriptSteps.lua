@@ -9,28 +9,49 @@ function M.draw(S,key,steps,templates,x,y,w,h,changed,context)
   local s=Kit.scale
   if type(steps)~="table" then Kit.caption(x,y,"Nothing to edit here.");return end
   S._g3StepSelection=S._g3StepSelection or {}
+  local editor=S._scriptBlocks
+  if editor and editor.key==key then
+    local step=steps[editor.index]
+    if step and step.flow then
+      require("VisualEventEditor").draw(S,editor,step.flow,x,y,w,h,changed,function() S._scriptBlocks=nil end)
+      return
+    end
+    S._scriptBlocks=nil
+  end
   local nativeKey="g3NativeCommands/"..key
   local lw=math.min(370*s,w*.43)
   local native=S[nativeKey]==true
-  if Kit.button(x,y,lw,26*s,native and "Show simple actions" or "Show native commands",{}) then
-    S[nativeKey]=not native;S._g3StepSelection[key]=1;return
-  end
-  local rows=Actions.rows(steps,native)
+  local rows=Actions.rows(steps,native,S)
   local selected=math.min(S._g3StepSelection[key] or 1,math.max(1,#rows))
+  if Kit.button(x,y,lw,26*s,native and "Show simple actions" or "Show native commands",{}) then
+    S[nativeKey]=not native;S["g3CommandRaw/"..key]=nil
+    S._g3FocusCommand=rows[selected] and rows[selected].first
+    return
+  end
   local yy=y+35*s
   local rh=34*s;local listH=math.max(rh,h-122*s);local page=math.max(1,math.floor(listH/rh))
   local scrollKey="g3StepScroll/"..key
-  S[scrollKey]=Kit.scroll(x,yy,lw,listH,S[scrollKey] or 0,#rows,page)
+  if S._g3FocusCommand then
+    for i,row in ipairs(rows) do
+      if S._g3FocusCommand>=row.first and S._g3FocusCommand<=row.last then
+        selected=i;S._g3StepSelection[key]=i
+        S[scrollKey]=Kit.rememberScroll(scrollKey,x,yy,lw,listH,math.max(0,i-page),#rows-page,{kind="rows",perPage=page})
+        break
+      end
+    end
+    S._g3FocusCommand=nil
+  end
+  S[scrollKey]=Kit.scroll(x,yy,lw,listH,S[scrollKey] or 0,#rows,page,1,scrollKey)
   local first=S[scrollKey] or 0
   for i=first+1,math.min(#rows,first+page) do
     if Kit.row(x,yy,lw-18*s,rh-2*s,i==selected,PAL.blue) then selected=i;S._g3StepSelection[key]=i end
-    local label=Commands.summary(rows[i].step,S)
+    local label=rows[i].dialogueLabel or Commands.summary(rows[i].step,S)
     Kit.offerTooltip(x,yy,lw-18*s,rh,label)
     Kit.text("micro",Kit.ellipsize("micro",i.."  "..label,lw-35*s),x+7*s,yy+8*s,PAL.text)
     yy=yy+rh
   end
   if #rows==0 then Kit.caption(x,yy,"Add an action to begin.") end
-  S[scrollKey]=Kit.scrollbar(x,y+35*s,lw,listH,S[scrollKey],#rows,page)
+  S[scrollKey]=Kit.scrollbar(x,y+35*s,lw,listH,S[scrollKey],#rows,page,scrollKey)
   local by=y+h-75*s
   local function action(label,col,op)
     local bw=(lw-12*s)/4
@@ -46,13 +67,21 @@ function M.draw(S,key,steps,templates,x,y,w,h,changed,context)
     onPick=function(op)
       local sequence=native and {templates[op]} or Actions.create(S,op)
       local at=Actions.insert(steps,rows,selected,sequence)
-      for i,row in ipairs(Actions.rows(steps,native)) do if row.first==at then S._g3StepSelection[key]=i;S[scrollKey]=math.max(0,i-page);break end end
+      if op=="visual" then S._scriptBlocks={key=key,index=at} end
+      S._g3FocusCommand=at
       changed()
     end})
   local step=rows[selected] and rows[selected].step
   if not step then return end
   local fx=x+lw+16*s;local fw=w-lw-16*s
-  Kit.caption(fx,y,Kit.ellipsize("micro","ACTION "..selected.." / "..Commands.label(step.op),fw))
+  local title=rows[selected].dialogueLabel or Commands.summary(step,S)
+  Kit.caption(fx,y,Kit.ellipsize("micro","ACTION "..selected.." / "..title,fw))
+  if step.flow then
+    if Kit.button(fx,y+26*s,155*s,28*s,"Edit blocks",{kind="good"}) then
+      S._scriptBlocks={key=key,index=rows[selected].first}
+    end
+    return
+  end
   local rawKey="g3CommandRaw/"..key
   if Kit.button(fx,y+25*s,180*s,26*s,S[rawKey] and "Simple settings" or "Advanced fields",{}) then S[rawKey]=not S[rawKey] end
   if step.op=="applymovement" and type(step.movement)=="table" then
@@ -72,7 +101,9 @@ function M.draw(S,key,steps,templates,x,y,w,h,changed,context)
       end
     end
     local handled,ending
-    if inputs then
+    if rows[selected].dialogueLabel then
+      handled,ending=Commands.drawText(S,key.."/"..selected,step,fx,top,view.contentW,changed)
+    elseif inputs then
       ending=require("Gen3ActionInputs").draw(S,key.."/"..selected,inputs,context.catalog,fx,top,view.contentW,context.onInputChanged)
       handled=true
     else handled,ending=Commands.draw(S,key.."/"..selected,step,fx,top,view.contentW,changed) end

@@ -209,17 +209,22 @@ function Gen3.emit(project, encode)
     table.sort(ids)
     for _, id in ipairs(ids) do
       local operation = ((project.gen3Modes or {})[name] or {})[id]
-      local ok, err, mode = Gen3.check(name, id, records[id], operation)
+      local record=records[id]
+      if name=="map_scripts" then
+        record=require("VisualEvent").exportScript(project,id,record,out,encode)
+        record=require("EventArtwork").exportScript(project,id,record,out,encode)
+      end
+      local ok, err, mode = Gen3.check(name, id, record, operation)
       assert(ok, tostring(err))
       -- Expansion mods can edit thousands of records. Keep each payload in
       -- its own function so the entry point stays within LuaJIT's limits.
       out[#out+1]="  do local function applyRecord()"
       if mode=="patch" and ((project.gen3Exact or {})[name] or {})[id] then
         out[#out+1]=string.format("  do local value = {}; for k,v in pairs(mod.content.%s:get(%q) or {}) do value[k]=v end",name,id)
-        out[#out+1]="    for k,v in pairs(assetPaths("..encode(records[id])..")) do value[k]=v end"
+        out[#out+1]="    for k,v in pairs(assetPaths("..encode(record)..")) do value[k]=v end"
         out[#out+1]=string.format("    mod.content.%s:override(%q,value) end",name,id)
       else
-        out[#out + 1] = string.format("  mod.content.%s:%s(%q, %s)", name, mode, id, "assetPaths(" .. encode(records[id]) .. ")")
+        out[#out + 1] = string.format("  mod.content.%s:%s(%q, %s)", name, mode, id, "assetPaths(" .. encode(record) .. ")")
       end
       out[#out+1]="  end; applyRecord() end"
     end
@@ -316,6 +321,7 @@ function Gen3.emit(project, encode)
   -- Dynamic weather (GAME PATCHES > Real Time Clock > Dynamic weather):
   -- outdoor maps change weather by the clock.
   require("Gen3Weather").emit(project, encode, out)
+  require("EventArtwork").emit(out,project,true)
   out[#out + 1] = "end\n"
   return table.concat(out, "\n")
 end

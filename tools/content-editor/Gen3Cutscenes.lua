@@ -93,7 +93,8 @@ function M.draw(S,x,y,w,h,App)
   K.caption(x+315*s,y+6*s,K.ellipsize("micro",tostring(p.script or id).." - Command "..p.index.." / "..#p.steps..(p.done and " - Finished" or p.waiting and " - Press Play to continue" or ""),w-315*s))
   y=y+40*s
   if p.prompt then
-    K.caption(x,y,p.prompt.kind=="choice" and "Choose the player's answer to follow this story path." or p.prompt.kind=="skip" and "This command needs game playtest for full behavior." or "Preview only: choose "..(p.prompt.kind=="flag" and "switch " or "variable ")..tostring(p.prompt.id).." to select the story path.")
+    local name=(S.project.eventSwitches or {})[tostring(p.prompt.id)]
+    K.caption(x,y,p.prompt.id=="Accept item" and "Is there room in the bag for this gift?" or p.prompt.kind=="choice" and "Choose the player's answer to follow this story path." or p.prompt.kind=="skip" and "This command needs game playtest for full behavior." or "Preview only: choose "..(p.prompt.kind=="flag" and "switch " or "variable ")..(name or tostring(p.prompt.id)).." to select the story path.")
     y=y+27*s
     if p.prompt.kind=="skip" then
       if K.button(x,y,200*s,28*s,"Continue without effect",{}) then Preview.answer(p,true);p.playing=true end
@@ -114,14 +115,17 @@ function M.draw(S,x,y,w,h,App)
   K.caption(x+230*s,y+5*s,S._cutsceneOverview and "Full map overview" or ("Zoom "..(S._cutsceneZoom or 3).."x - camera follows the highlighted actor"))
   y=y+34*s
   local vh=math.max(60*s,h-240*s)
-  Maps.draw(S,mapId,p,x,y,w,vh)
+  if p.artwork then
+    local width=math.min(w,vh*1.5)
+    if not require("EventArtwork").preview(S,p.artwork,x,y,width,width/1.5) then K.caption(x,y,"Choose a PNG for this step.") end
+  else Maps.draw(S,mapId,p,x,y,w,vh) end
   y=y+vh+12*s
   if p.notice then
     K.text("small",K.ellipsize("small",p.notice,w),x,y,require("Theme").PAL.text)
     K.offerTooltip(x,y,w,28*s,p.notice);y=y+30*s
   end
   if p.error then K.text("small",K.ellipsize("small",p.error,w),x,y,require("Theme").PAL.text);K.offerTooltip(x,y,w,28*s,p.error);y=y+32*s end
-  if p.dialogue then
+  if p.dialogue and p.dialogue~="" then
     if S._cutsceneDialogue~=p.dialogue then S._cutsceneDialogue=p.dialogue;S._cutscenePage=1 end
     local height,info=require("Gen3Dialog").preview(S,p.dialogue,x,y,math.min(w,600*s),{page=S._cutscenePage or 1})
     y=y+height+8*s

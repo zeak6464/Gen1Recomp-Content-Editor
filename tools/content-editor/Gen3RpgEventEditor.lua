@@ -50,23 +50,53 @@ local function editItem(S,row,eventId,catalog,x,y,w,App)
   end
 end
 local function editDialogue(S,row,catalog,x,y,w,App)
+  local s=K.scale
+  local A,D=require("Gen3EventActions"),require("Gen3Dialog")
   local source=((S.project.gen3 or {}).map_scripts or {})[row.script] or catalog[row.script]
-  local step=source and source[row.index];if not step then return end
-  local text=require("Gen3Dialog").toField(require("Gen3EventActions").text(S,step) or row.text or "")
   local key=row.script.."/"..row.index
-  if not S._g3RpgText or S._g3RpgText.key~=key or S._g3RpgText.source~=text then
-    S._g3RpgText={key=key,source=text,value=text}
-  end
   local draft=S._g3RpgText
-  K.caption(x,y,"What the player reads");y=y+23*K.scale
-  draft.value=K.textfield("rpg/text/"..key,x,y,w,29*K.scale,draft.value,"")
-  y=y+39*K.scale
-  if K.button(x,y,110*K.scale,28*K.scale,"Apply text",{kind="good",enabled=draft.value~=text}) and draft.value~=text then
-    local rows=copy(source);require("Gen3EventActions").setText(S,rows[row.index],draft.value)
-    saveScript(S,row.script,rows,App);S._g3RpgText=nil
+  if not draft or draft.key~=key or draft.source~=source then
+    draft={key=key,source=source,lines={},page=1}
+    for line in (row.text.."\n"):gmatch("(.-)\n") do draft.lines[#draft.lines+1]=line end
+    S._g3RpgText=draft
   end
-  local _,hint=K.fonts.small:getWrap(require("Gen3Dialog").FIELD_HINT,w)
-  for n,line in ipairs(hint) do K.text("small",line,x,y+(28+n*22)*K.scale,PAL.faint) end
+  K.caption(x,y,"What the player reads")
+  y=y+24*s
+  local before=table.concat(draft.lines,"\n")
+  for i,line in ipairs(draft.lines) do
+    local multiple=#draft.lines>1
+    draft.lines[i]=K.textfield("rpg/text/"..key.."/"..i,x,y,w-(multiple and 84*s or 0),28*s,line,"Type your dialogue here")
+    if multiple and K.button(x+w-78*s,y,78*s,28*s,"Remove",{}) then table.remove(draft.lines,i) end
+    y=y+33*s
+  end
+  if K.button(x,y,96*s,27*s,"Add line",{}) then draft.lines[#draft.lines+1]="" end
+  if K.button(x+103*s,y,124*s,27*s,"New text box",{}) then
+    draft.lines[#draft.lines+1]="";draft.lines[#draft.lines+1]="";draft.page=draft.page+1
+  end
+  K.text("small",K.ellipsize("small","{PLAYER} inserts the player's name.",w-240*s),x+238*s,y+5*s,PAL.faint)
+  y=y+36*s
+  local value=table.concat(draft.lines,"\n")
+  if value~=before then
+    -- Own one text entry per editing session. Never write through a shared pointer.
+    if not draft.ptr then
+      local edits=copy(source)
+      draft.ptr=A.setText(S,edits[row.index],value)
+      saveScript(S,row.script,edits,App)
+      draft.source=S.project.gen3.map_scripts[row.script]
+    else
+      S.project.text[draft.ptr]=D.encode(value)
+      App.markDirty()
+    end
+  end
+  local height,info=D.preview(S,value,x,y,math.min(w-110*s,410*s),{page=draft.page})
+  draft.page=info.page
+  if info.pageCount>1 then
+    local bx=x+math.min(w-110*s,410*s)+8*s
+    K.caption(bx,y,info.page.." / "..info.pageCount)
+    if K.button(bx,y+26*s,40*s,27*s,"<",{enabled=info.canPrev}) then draft.page=info.page-1 end
+    if K.button(bx+45*s,y+26*s,40*s,27*s,">",{enabled=info.canNext}) then draft.page=info.page+1 end
+  end
+  return y+height+8*s
 end
 local function editWildBattle(S,row,catalog,x,y,w,App)
   K.caption(x,y,"Wild Pokémon");y=y+23*K.scale
@@ -105,7 +135,7 @@ function M.drawQuick(S,event,x,y,w,App)
   local story=require("Gen3EventStory").rows(S,key,catalog)
   local ids,labels,rows={},{},{}
   for _,row in ipairs(story) do
-    if row.text or row.kind=="item" or row.kind=="wild_battle" or row.kind=="trainer_battle" then
+    if (row.text and row.kind~="artwork") or row.kind=="item" or row.kind=="wild_battle" or row.kind=="trainer_battle" then
       local id=tostring(#ids+1);ids[#ids+1]=id;labels[id]=row.label;rows[id]=row
     end
   end
@@ -169,19 +199,43 @@ function M.draw(S,x,y,w,h,App)
   if target.kind=="objects" and require("Gen3MapEvents").ensureWildScript(S,target.mapId,target.index) then App.markDirty() end
   local map=(S.project.maps or {})[target.mapId] or base[target.mapId]
   local event=assert((map[target.kind] or {})[target.index]);local rows,catalog,eventScriptKey=scriptFor(S,event)
+  local editor=S._visualEvent
+  if editor and editor.key==eventScriptKey and (not editor.index or (rows[editor.index] and rows[editor.index].flow)) then
+    local flow=editor.index and copy(rows[editor.index].flow) or {}
+    require("VisualEventEditor").draw(S,editor,flow,x,y,w,h,function(value)
+      if editor.index then
+        local edits=copy(rows)
+        edits[editor.index].flow=value
+        saveScript(S,eventScriptKey,edits,App)
+      else
+        editor.index=require("Gen3EventStory").add(S,eventScriptKey,catalog,App,{op="nop",flow=value})
+      end
+    end,function() S._visualEvent=nil;S._g3RpgFocus=editor.index end)
+    return
+  end
+  S._visualEvent=nil
   local name=event.editorName or (groups[target.kind] or "Event").." "..target.index
   K.caption(x,y,"Name:")
   local entered=K.textfield("rpgEventName",x+58*s,y-5*s,230*s,28*s,name,"")
   if entered~=name and entered:match("%S") then mutateEvent(S,target,App,"editorName",entered);event.editorName=entered end
   local bx=x+310*s
-  if K.button(bx,y-6*s,90*s,32*s,"New Page",{enabled=false,tooltip="FireRed map events use one event page"}) then end
-  if K.button(bx+98*s,y-6*s,92*s,32*s,"Copy Page",{enabled=rows~=nil}) and rows then S._g3CopiedEventPage=copy(rows) end
-  if K.button(bx+198*s,y-6*s,96*s,32*s,"Paste Page",{enabled=S._g3CopiedEventPage~=nil and eventScriptKey~=nil}) then saveScript(S,eventScriptKey,S._g3CopiedEventPage,App) end
-  if K.button(bx+302*s,y-6*s,96*s,32*s,"Clear Page",{enabled=rows~=nil}) then saveScript(S,eventScriptKey,{{op="end"}},App) end
-  y=y+42*s
-  K.button(x,y,44*s,25*s,"1",{kind="accent"});y=y+32*s
+  if K.button(bx,y-6*s,124*s,30*s,"Copy actions",{enabled=rows~=nil}) and rows then
+    S._g3CopiedEventPage=copy(rows);S._g3RpgText=nil;S.status="Actions copied."
+  end
+  if K.button(bx+132*s,y-6*s,126*s,30*s,"Paste actions",{enabled=S._g3CopiedEventPage~=nil and eventScriptKey~=nil}) then
+    saveScript(S,eventScriptKey,S._g3CopiedEventPage,App);S._g3RpgRow=1;return
+  end
+  if S._confirmClear and love.timer.getTime()>S._confirmClear then S._confirmClear=nil end
+  if K.button(bx+266*s,y-6*s,120*s,30*s,S._confirmClear and "Clear now?" or "Clear all",{enabled=rows~=nil}) then
+    if S._confirmClear then
+      saveScript(S,eventScriptKey,{{op="end"}},App);S._confirmClear=nil;S._g3RpgRow=1;return
+    end
+    S._confirmClear=love.timer.getTime()+4
+  end
+  y=y+38*s;h=h-38*s
   local left=340*s;local gap=14*s;local rx=x+left+gap;local rw=w-left-gap
-  local conditionH=165*s;local cy=box(x,y,left,conditionH,"Conditions")
+  local conditionH=(target.kind=="coordEvents" and 120 or 112)*s
+  local cy=box(x,y,left,conditionH,target.kind=="objects" and "When it appears" or "When it starts")
   if target.kind=="objects" then
     local enabled=(event.flag or 0)~=0
     local checked=K.checkbox(x+12*s,cy,left-24*s,25*s,enabled,"Hide when saved switch is ON")
@@ -191,14 +245,22 @@ function M.draw(S,x,y,w,h,App)
       mutateEvent(S,target,App,"flag",flag);event.flag=flag
     end
     cy=cy+33*s
-    local flagName=require("Gen3Labels").constant(S,"flags","FLAG_",event.flag or 0)
-    K.caption(x+30*s,cy,flagName and ("Switch: "..flagName) or "Switch")
-    local fv=K.textfield("rpgEventFlag",x+105*s,cy-5*s,left-120*s,27*s,tostring(event.flag or 0),"0")
-    local fn=tonumber(fv);if enabled and fn and fn>=32 and fn<=4095 and fn==math.floor(fn) and fn~=event.flag then mutateEvent(S,target,App,"flag",fn);event.flag=fn end
+    if enabled then
+      local flagName=require("Gen3Labels").constant(S,"flags","FLAG_",event.flag)
+      K.caption(x+14*s,cy,"Switch")
+      local fv=K.textfield("rpgEventFlag",x+94*s,cy-5*s,88*s,27*s,tostring(event.flag),"")
+      if next(S.project.eventSwitches or {}) then
+        require("VisualEventEditor").switchPicker(S,event.flag,x+190*s,cy-5*s,left-200*s,function(id)
+          mutateEvent(S,target,App,"flag",id)
+        end)
+      elseif flagName then K.text("small",K.ellipsize("small",flagName,left-200*s),x+190*s,cy,PAL.text) end
+      local fn=tonumber(fv);if fn and fn>=32 and fn<=4095 and fn==math.floor(fn) and fn~=event.flag then mutateEvent(S,target,App,"flag",fn);event.flag=fn end
+    else K.text("small","Always visible unless an action hides it.",x+14*s,cy,PAL.faint) end
   elseif target.kind=="coordEvents" then
     local varName=require("Gen3Labels").constant(S,"vars","VAR_",event.var or 0)
-    K.caption(x+12*s,cy,varName and ("Value: "..varName) or "Saved value");local vv=K.textfield("rpgEventVar",x+100*s,cy-5*s,left-115*s,27*s,tostring(event.var or 0),"")
-    cy=cy+36*s;K.caption(x+12*s,cy,"equals");local value=K.textfield("rpgEventValue",x+100*s,cy-5*s,left-115*s,27*s,tostring(event.value or 0),"")
+    K.caption(x+12*s,cy,"Saved value")
+    local vv=K.textfield("rpgEventVar",x+145*s,cy-5*s,left-160*s,27*s,tostring(event.var or 0),"",varName)
+    cy=cy+36*s;K.caption(x+12*s,cy,"equals");local value=K.textfield("rpgEventValue",x+145*s,cy-5*s,left-160*s,27*s,tostring(event.value or 0),"")
     local vn=tonumber(vv);if vn and vn==math.floor(vn) and vn~=event.var then mutateEvent(S,target,App,"var",vn);event.var=vn end
     local n=tonumber(value);if n and n==math.floor(n) and n~=event.value then mutateEvent(S,target,App,"value",n);event.value=n end
   else K.text("small","No start condition",x+14*s,cy,PAL.text) end
@@ -221,7 +283,7 @@ function M.draw(S,x,y,w,h,App)
     K.caption(mx+10*s,my+64*s,"Position")
     K.text("small",tostring(event.x)..", "..tostring(event.y),mx+10*s,my+87*s,PAL.text)
   end
-  local oy=gy+170*s;local oh=math.max(100*s,h-(oy-y));local optW=(left-10*s)/2
+  local oy=gy+170*s;local oh=math.max(168*s,h-(oy-y));local optW=(left-10*s)/2
   local opy=box(x,oy,optW,oh,"Options")
   local moveAnimation=event.moveAnimation~=false
   local value,changed=K.checkbox(x+4*s,opy-2*s,optW-8*s,27*s,moveAnimation,"Animate walking")
@@ -248,36 +310,111 @@ function M.draw(S,x,y,w,h,App)
     K.offerTooltip(tx+8*s,yy-3*s,optW-16*s,24*s,available and triggerHelp[label]
       or "Event Touch requires a character that can move into the player.")
   end
-  K.card(rx,y,rw,h-32*s,5);K.caption(rx+10*s,y+8*s,"What happens:")
-  if eventScriptKey and K.button(rx+rw-332*s,y+5*s,150*s,27*s,"Add action...",{kind="good"}) then
-    require("Gen3EventStory").openAddMenu(S,eventScriptKey,catalog,App)
+  K.card(rx,y,rw,h,5)
+  local Story=require("Gen3EventStory")
+  local px,pw=rx+12*s,rw-24*s
+  K.caption(px,y+12*s,"What happens")
+  if not eventScriptKey then
+    K.text("small","This event has no linked actions.",px,y+48*s,PAL.faint)
+    local canStart=target.kind=="objects" or target.kind=="coordEvents" or (target.kind=="signs" and (event.kind or 0)==0)
+    if canStart and event.trigger~="player_touch" and K.button(px,y+86*s,185*s,30*s,"Create actions",{kind="good"}) then
+      local key,err=require("Gen3EventEditor").copyScript(S,target.mapId,target.kind,target.index)
+      if key then App.markDirty() else S.status=err end
+    end
+    return
   end
-  if K.button(rx+rw-170*s,y+5*s,158*s,27*s,"All actions / details",{enabled=eventScriptKey~=nil}) then S["g3StoryAdvanced/"..eventScriptKey]=true;S._g3RpgAdvanced=true end
+  if not S._g3RpgAdvanced and K.button(px+pw-280*s,y+7*s,152*s,27*s,"Visual builder",{kind="good"}) then
+    S._visualEvent={key=eventScriptKey};return
+  end
+  if K.button(px+pw-120*s,y+7*s,120*s,27*s,S._g3RpgAdvanced and "Simple view" or "Advanced",{}) then
+    S._g3RpgAdvanced=not S._g3RpgAdvanced
+    if S._g3RpgAdvanced then
+      local chosen=Story.rows(S,eventScriptKey,catalog)[S._g3RpgRow or 1]
+      if chosen and chosen.script==eventScriptKey then S._g3FocusCommand=chosen.index end
+    end
+    S._g3MessageDraft=nil;S._g3RpgText=nil
+  end
   if S._g3RpgAdvanced then
-    if K.button(rx+10*s,y+40*s,120*s,27*s,"Back to list",{}) then S._g3RpgAdvanced=nil end
-    require("Gen3Events").drawScript(S,eventScriptKey,rx+10*s,y+76*s,rw-20*s,h-118*s,App);return
+    require("Gen3Events").drawScript(S,eventScriptKey,px,y+45*s,pw,h-55*s,App);return
   end
-  local story=eventScriptKey and require("Gen3EventStory").rows(S,eventScriptKey,catalog) or {}
-  local listY=y+39*s;local detailH=math.min(330*s,h*.48);local listH=math.max(120*s,h-32*s-39*s-detailH)
-  local page=math.max(1,math.floor(listH/(31*s)));local sk="rpgEventScroll";S[sk]=K.scroll(rx+8*s,listY,rw-16*s,listH,S[sk] or 0,#story,page)
+  local story=Story.rows(S,eventScriptKey,catalog)
+  local listY=y+84*s
+  local capacity=math.max(1,math.floor((h-84*s)*.42/(31*s)))
+  local listH=math.min(capacity,math.max(5,#story))*31*s
+  local page=math.max(1,math.floor(listH/(31*s)+.01))
+  local sk="rpgEventScroll"
+  local function reveal(at)
+    S._g3RpgFocus=at;S._g3RpgText=nil;S._confirmClear=nil
+    S.status="Edit the selected action below. Press OK to keep your changes."
+  end
+  local quick={{"text","Dialogue"},{"artwork","Artwork"},{"give_item","Give item"},{"wild_battle","Wild battle"},{"move","Move"},{"wait","Wait"},{"more","More..."}}
+  local bw=(pw-(#quick-1)*6*s)/#quick
+  for n,action in ipairs(quick) do
+    if K.button(px+(n-1)*(bw+6*s),y+43*s,bw,30*s,action[2],{kind=n==1 and "good" or "ghost",tooltip="Add an action to the end of the event"}) then
+      if action[1]=="more" then Story.openAddMenu(S,eventScriptKey,catalog,App,reveal)
+      else reveal(Story.add(S,eventScriptKey,catalog,App,action[1])) end
+      return
+    end
+  end
+  if S._g3RpgFocus then
+    for i,row in ipairs(story) do
+      if row.script==eventScriptKey and row.index==S._g3RpgFocus then
+        S._g3RpgRow=i
+        S[sk]=K.rememberScroll(sk,px,listY,pw,listH,math.max(0,i-page),#story-page,{kind="rows",perPage=page})
+        break
+      end
+    end
+    S._g3RpgFocus=nil
+  end
+  S[sk]=K.scroll(px,listY,pw,listH,S[sk] or 0,#story,page,1,sk)
   local first=S[sk] or 0;local selected=math.min(S._g3RpgRow or 1,math.max(1,#story))
-  K.pushClip(rx+8*s,listY,rw-28*s,listH)
+  K.pushClip(px,listY,pw-16*s,listH)
   local yy=listY
   for i=first+1,math.min(#story,first+page) do
-    local row=story[i];if K.row(rx+10*s,yy,rw-38*s,28*s,i==selected,PAL.blue,2) then selected=i;S._g3RpgRow=i;S._g3MessageDraft=nil end
-    local prefix=row.depth>0 and string.rep("  ",math.min(row.depth,4)).."- " or "> "
-    K.text("small",K.ellipsize("small",prefix..row.label,rw-58*s),rx+18*s,yy+5*s,PAL.text)
-    K.offerTooltip(rx+18*s,yy,rw-58*s,28*s,row.label);yy=yy+31*s
+    local row=story[i]
+    if K.row(px,yy,pw-18*s,28*s,i==selected,PAL.blue,3) then
+      selected=i;S._g3RpgRow=i;S._g3MessageDraft=nil;S._confirmClear=nil
+    end
+    local prefix=row.depth>0 and string.rep("    ",math.min(row.depth,4)).."- " or i..".  "
+    local label=row.label
+    if row.text and row.text~="" then label=label..'   "'..row.text:gsub("%s+"," ")..'"' end
+    K.text("small",K.ellipsize("small",prefix..label,pw-40*s),px+8*s,yy+5*s,i==selected and PAL.heading or PAL.text)
+    K.offerTooltip(px,yy,pw-18*s,28*s,label);yy=yy+31*s
   end
-  if first+#story<page then K.text("small","@>",rx+18*s,yy+5*s,PAL.text) end
-  K.popClip();S[sk]=K.scrollbar(rx+8*s,listY,rw-16*s,listH,S[sk],#story,page)
-  local dy=listY+listH+8*s;local row=story[selected]
+  K.popClip();S[sk]=K.scrollbar(px,listY,pw,listH,S[sk],#story,page,sk)
+  local dy=listY+listH+9*s;local row=story[selected]
   if row then
-    K.caption(rx+12*s,dy,"Selected action");dy=dy+25*s
-    K.text("small",K.ellipsize("small",row.label,rw-28*s),rx+12*s,dy,PAL.heading);dy=dy+27*s
-    if type(row.inputs)=="table" then
+    local range=Story.actionRange(rows,row,eventScriptKey)
+    local title="Step "..selected.."   /   "..row.label
+    K.text("small",K.ellipsize("small",title,pw-(range and 250*s or 0)),px,dy+5*s,PAL.heading)
+    if range then
+      local prev=Story.actionRange(rows,story[selected-1],eventScriptKey)
+      local after=Story.actionRange(rows,story[selected+1],eventScriptKey)
+      local up=prev and prev.last+1==range.first
+      local down=after and range.last+1==after.first
+      local function edit(op,group,index,at)
+        local edits=copy(rows)
+        require("Gen3EventActions").edit(edits,group,index,op)
+        saveScript(S,eventScriptKey,edits,App);reveal(at)
+      end
+      if K.button(px+pw-242*s,dy,62*s,26*s,"Up",{enabled=not not up}) and up then
+        edit("up",{prev,range},2,prev.first);return
+      end
+      if K.button(px+pw-174*s,dy,72*s,26*s,"Down",{enabled=not not down}) and down then
+        edit("down",{range,after},1,range.first+after.last-after.first+1);return
+      end
+      if K.button(px+pw-96*s,dy,96*s,26*s,"Remove",{}) then
+        edit("delete",{range},1,range.first);return
+      end
+    end
+    dy=dy+36*s
+    if row.kind=="visual_event" and row.script==eventScriptKey then
+      if K.button(px,dy,156*s,30*s,"Edit blocks",{kind="accent"}) then
+        S._visualEvent={key=eventScriptKey,index=row.index}
+      end
+    elseif type(row.inputs)=="table" then
       local P=require("FormPane");local pk="rpgActionInputs/"..row.script.."/"..row.index
-      local top,view=P.begin(S,pk,rx+12*s,dy,rw-24*s,math.max(35*s,y+h-40*s-dy))
+      local top,view=P.begin(S,pk,rx+12*s,dy,rw-24*s,math.max(35*s,y+h-10*s-dy))
       local bottom=require("Gen3ActionInputs").draw(S,pk,row.inputs,catalog,rx+12*s,top,view.contentW,function() App.markDirty() end)
       P.finish(S,pk,top,bottom,view)
     elseif row.kind=="clock_check" then require("Gen3EventStory").drawClockCheck(S,row,rx+12*s,dy,math.min(rw-24*s,460*s),App)
@@ -286,12 +423,41 @@ function M.draw(S,x,y,w,h,App)
       for n,line in ipairs(lines) do K.text("small",line,rx+12*s,dy+(n-1)*22*s,PAL.text) end
     elseif row.kind=="item" then editItem(S,row,eventScriptKey,catalog,rx+12*s,dy,rw-24*s,App)
     elseif row.kind=="wild_battle" then editWildBattle(S,row,catalog,rx+12*s,dy,rw-24*s,App)
-    elseif row.text then editDialogue(S,row,catalog,rx+12*s,dy,rw-24*s,App)
+    elseif row.kind=="trainer_battle" then editTrainerBattle(S,row,catalog,px,dy,pw,App)
+    elseif row.kind=="artwork" then
+      local P=require("FormPane");local pk="rpgArt/"..row.script.."/"..row.index
+      local source=((S.project.gen3 or {}).map_scripts or {})[row.script] or catalog[row.script]
+      local edits=copy(source)
+      local top,view=P.begin(S,pk,px,dy,pw,y+h-10*s-dy)
+      local bottom=require("EventArtwork").draw(S,pk,edits[row.index].artwork,px,top,view.contentW,function()
+        saveScript(S,row.script,edits,App)
+      end)
+      P.finish(S,pk,top,bottom,view)
+    elseif row.text then
+      local P=require("FormPane");local pk="rpgDialogue/"..row.script.."/"..row.index
+      local top,view=P.begin(S,pk,px,dy,pw,y+h-10*s-dy)
+      local bottom=editDialogue(S,row,catalog,px,top,view.contentW,App)
+      P.finish(S,pk,top,bottom,view)
+    elseif row.kind=="stored_data" then
+      K.text("small","A later action uses this value. You can leave it as it is.",px,dy,PAL.text)
+      K.text("small","Open Advanced to inspect the original command.",px,dy+28*s,PAL.faint)
+    elseif row.kind=="wait" then
+      local source=((S.project.gen3 or {}).map_scripts or {})[row.script] or catalog[row.script]
+      local step=source[row.index]
+      K.caption(px,dy,"Wait for")
+      for i,seconds in ipairs({0.5,1,2,3,5}) do
+        if K.button(px+(i-1)*86*s,dy+26*s,80*s,28*s,seconds.." sec",{kind=(step.frames or step[1])==seconds*60 and "accent" or "ghost"}) then
+          local edits=copy(source);local wait=edits[row.index]
+          wait.frames=seconds*60;if wait[1]~=nil then wait[1]=wait.frames end
+          saveScript(S,row.script,edits,App)
+        end
+      end
+      K.text("small","Use Advanced for an exact number of frames.",px,dy+68*s,PAL.faint)
     elseif row.script and row.index then
       local source=((S.project.gen3 or {}).map_scripts or {})[row.script] or catalog[row.script]
       local edits=copy(source);local step=edits[row.index]
       local P=require("FormPane");local pk="rpgActionDetails/"..row.script.."/"..row.index
-      local top,view=P.begin(S,pk,rx+12*s,dy,rw-24*s,math.max(35*s,y+h-40*s-dy))
+      local top,view=P.begin(S,pk,rx+12*s,dy,rw-24*s,math.max(35*s,y+h-10*s-dy))
       local function changed() saveScript(S,row.script,edits,App) end
       local bottom
       if step.op=="applymovement" then
@@ -314,6 +480,18 @@ function M.draw(S,x,y,w,h,App)
       end
       P.finish(S,pk,top,bottom or top,view)
     else K.text("small","This line explains which actions happen next.",rx+12*s,dy,PAL.faint) end
-  else K.text("small","@>",rx+16*s,listY+8*s,PAL.text) end
+  else
+    K.caption(px,listY+14*s,"Choose an action above to start")
+    K.text("small","1.  Choose Dialogue and write what the player reads.",px,listY+52*s,PAL.text)
+    K.text("small","2.  Add another action, like Give item or Wild battle.",px,listY+82*s,PAL.text)
+    K.text("small","3.  Select any step to edit it. Press OK when finished.",px,listY+112*s,PAL.text)
+    if rows and #rows==1 and rows[1].op=="end" then
+      K.caption(px,dy,"Try an example")
+      if K.button(px,dy+32*s,230*s,32*s,"Dialogue + item gift",{kind="good"}) then
+        reveal(Story.add(S,eventScriptKey,catalog,App,"gift_dialogue"))
+      end
+      K.text("small","The player gets an item each time. You can edit both steps.",px,dy+76*s,PAL.text)
+    end
+  end
 end
 return M

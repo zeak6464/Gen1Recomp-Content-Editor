@@ -423,6 +423,10 @@ function M.draw(S,key,step,x,y,w,changed)
     local old=step[field.key]
     K.text("small",K.ellipsize("small",field.label,w),x,y,color);K.offerTooltip(x,y,w,24*s,field.label);y=y+25*s
     local function pick(value) if value~=old then M.set(step,field,value);changed() end end
+    if (step.op=="checkflag" or step.op=="setflag" or step.op=="clearflag") and next((S.project or {}).eventSwitches or {}) then
+      require("VisualEventEditor").switchPicker(S,old,x,y,w,function(id) pick(id) end)
+      y=y+34*s
+    end
     if field.choices=="destination" then
       require("Gen3ActionContent").drawDestination(S,old,step[field.second],x,y,w,function(group,number)
         if group~=old or number~=step[field.second] then M.set(step,field,group);step[field.second]=number;changed() end

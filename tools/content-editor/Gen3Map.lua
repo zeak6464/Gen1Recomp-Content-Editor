@@ -195,12 +195,16 @@ function M.setBorderFromBrush(project, id, sourceId, cells)
   return storeBorder(project, id, M.explicitBorder(border))
 end
 
+-- Keep native map export usable without loading LayeredMap's UI dependencies.
+local function pngSource(pair)
+  return type(pair) == "string" and pair:match("^@png:(.+)$")
+end
+
 function M.setBorderTileset(project,id,base,pair)
   if not (project.layeredMaps or {})[id] then return false,"Separate border tilesets require a custom layered map" end
   assert(type(pair)=="string" and pair~="","Choose a border tileset")
   local old=M.borderLayout(project,id,base)
   if old.pair==pair then return false end
-  local pngSource = require("LayeredMap").pngStyleSource
   return storeBorder(project, id, pattern(old, pair, pngSource(pair) or pngSource(old.pair)))
 end
 
@@ -220,7 +224,7 @@ function M.resizeBorder(project,id,base,width,height)
 end
 
 function M.borderTileLimit(project, pair)
-  local id = type(pair) == "string" and pair:match("^@png:(.+)$")
+  local id = pngSource(pair)
   if not id then return 1023 end
   local sheet = (project.mapTileSources or {})[id]
   return (sheet and sheet.count or 0) - 1
@@ -249,7 +253,7 @@ function M.emit(project, encode, out)
     for _,mid in ipairs(border.borderMids) do
       assert(type(mid)=="number" and mid%1==0 and mid>=0 and mid<=max,"Invalid border tile")
     end
-    if not require("LayeredMap").pngStyleSource(border.borderPair) then
+    if not pngSource(border.borderPair) then
       nativeBorders[id] = border
     end
   end

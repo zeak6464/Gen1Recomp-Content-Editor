@@ -6,6 +6,7 @@ local function same(a,b) return encode(a)==encode(b) end
 function M.key(p,id) return "EditorQuest_"..p.id:gsub("[^%w_]","_").."_"..id end
 function M.usedFlags(S,except)
   local used={}
+  for id in pairs(S.project.eventSwitches or {}) do used[tonumber(id) or id]=true end
   local Flags=require("src.core.game3.scripting.flags")
   for _,v in pairs(Flags.IDS) do used[v]=true end
   local function scan(v)

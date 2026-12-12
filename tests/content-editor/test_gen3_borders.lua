@@ -59,6 +59,13 @@ assert(custom.layeredMaps.FR_CUSTOM.gen3Border.width==3)
 assert(custom.maps.FR_CUSTOM._gen3Border.height==2)
 assert(custom.layeredMaps.FR_CUSTOM.gen3Border.pair=='OTHER_PAIR')
 assert(not Map.resizeBorder(custom,'FR_CUSTOM',customLayout,0,2))
+custom.mapTileSources={sheet={count=2}}
+assert(Map.setBorderTileset(custom,'FR_CUSTOM',customLayout,'@png:sheet'))
+assert(Map.paintBorder(custom,'FR_CUSTOM',customLayout,0,0,1))
+assert(not pcall(Map.paintBorder,custom,'FR_CUSTOM',customLayout,0,0,2))
+local pngOut={}
+Map.emit(custom,encode,pngOut)
+assert(not table.concat(pngOut):find('@png:sheet',1,true),'PNG borders belong to layered export')
 assert(loadfile('tools/content-editor/panels/Gen3Maps.lua'))
 assert(loadfile('tools/content-editor/Gen3.lua'))
 assert(loadfile('tools/content-editor/ModIO.lua'))

@@ -45,9 +45,11 @@ function M.drawScript(S,id,fx,y,fw,h,App)
   local value=id and (edits[id] or catalog[id])
   if not value then Kit.caption(fx,y,"Select a script");return end
   local mode="g3StoryAdvanced/"..id
-  if Kit.button(fx,y,220*s,28*s,S[mode] and "What happens" or "Advanced commands",{}) then S[mode]=not S[mode];S._g3MessageDraft=nil end
-  y=y+40*s;h=h-40*s
-  if not S[mode] then require("Gen3EventStory").draw(S,id,catalog,fx,y,fw,h,App);return end
+  if not S._g3RpgAdvanced then
+    if Kit.button(fx,y,220*s,28*s,S[mode] and "What happens" or "Advanced commands",{}) then S[mode]=not S[mode];S._g3MessageDraft=nil end
+    y=y+40*s;h=h-40*s
+    if not S[mode] then require("Gen3EventStory").draw(S,id,catalog,fx,y,fw,h,App);return end
+  end
   if S._g3ScriptSource~=value or S._g3ScriptId~=id then
     S._g3ScriptSource=value;S._g3ScriptId=id
     S._g3ScriptDraft=require("src.mods.Merge").deepCopy(value)

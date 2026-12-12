@@ -1,15 +1,25 @@
 -- Logical actions are views over native rows; no rewriting on selection or draw.
 local M={}
 local copy=require("src.mods.Merge").deepCopy
-function M.rows(steps,native)
+function M.rows(steps,native,S)
   local rows={};local i=1
   while i<=#steps do
     local last=i
+    local label
+    local step,following=steps[i],steps[i+1]
     if not native and steps[i].op=="message" and steps[i+1] and steps[i+1].op=="waitmessage"
       and steps[i+2] and steps[i+2].op=="waitbuttonpress" and steps[i+3] and steps[i+3].op=="closemessage" then
       last=i+3
+    elseif not native and S and step.op=="loadword" and (step.dest or step[1])==0
+      and following and following.op=="callstd" then
+      local std=following.std or following[1]
+      local text=M.text(S,step)
+      if type(std)=="number" and std>=2 and std<=6 and text then
+        last=i+1
+        label=require("Gen3ActionLanguage").label(following)..'   "'..text:gsub("%s+"," ")..'"'
+      end
     end
-    rows[#rows+1]={first=i,last=last,step=steps[i]};i=last+1
+    rows[#rows+1]={first=i,last=last,step=step,dialogueLabel=label};i=last+1
   end
   return rows
 end
@@ -54,10 +64,15 @@ function M.setText(S,step,text)
   elseif step.ptr~=nil or step[1]==nil then step.ptr=ptr else step[1]=ptr end
   return ptr
 end
-M.choices={"text","face","wait","move","pause","resume","end"}
-M.labels={text="Text / Show text",face="Character / Face the player",wait="Timing / Wait",
+M.choices={"text","visual","artwork","face","wait","move","pause","resume","end"}
+M.labels={visual="Visual builder / Templates",artwork="Show full-screen artwork",text="Text / Show text",face="Character / Face the player",wait="Timing / Wait",
   move="Character / Move a character",pause="Character / Pause movement",resume="Character / Resume movement",["end"]="Flow / End event"}
 function M.create(S,id)
+  if id=="visual" then return {{op="nop",flow={}}} end
+  if id=="artwork" then
+    return {{op="message",ptr=0,artwork={path="",fit="fill",text=""}},
+      {op="waitmessage"},{op="waitbuttonpress"},{op="closemessage"}}
+  end
   if id=="text" then
     local step={op="message"};M.setText(S,step,"Hello!")
     return {step,{op="waitmessage"},{op="waitbuttonpress"},{op="closemessage"}}

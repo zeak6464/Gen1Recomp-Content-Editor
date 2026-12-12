@@ -337,6 +337,8 @@ local function copySteps(steps)
       for k, v in pairs(step) do
         if k == "cmd" and type(v) == "table" then
           s.cmd = copyCmd(v)
+        elseif k=="flow" then
+          s.flow=require("src.mods.Merge").deepCopy(v)
         else
           s[k] = v
         end
@@ -363,6 +365,9 @@ function Gen2Talk.cmdsToSteps(cmds)
     local cmd = cmds[i]
     if type(cmd) ~= "table" or not cmd.op then
       i = i + 1
+    elseif cmd.op=="rawtext" and require("EventArtwork").unpack(cmd.text) then
+      steps[#steps+1]=require("EventArtwork").unpack(cmd.text)
+      i=i+1
     elseif SIMPLE_OPS[cmd.op] then
       steps[#steps + 1] = {
         kind = "show_text",
@@ -544,19 +549,30 @@ function Gen2Talk.stepsToCmds(S, scriptKey, steps)
     return key
   end
 
-  for _, step in ipairs(steps) do
+  -- A one-line jumptext ends the VM immediately. When a picture follows,
+  -- keep the greeting and facing behavior but let the script continue.
+  local lastPicture=0
+  for i,step in ipairs(steps) do
+    if type(step)=="table" and (step.kind=="show_image" or step.kind=="visual_event") then lastPicture=i end
+  end
+  for i, step in ipairs(steps) do
     if type(step) ~= "table" then
       -- skip
     elseif step.kind == "opcode" and type(step.cmd) == "table" then
       local row = copyCmd(step.cmd)
       if ITEM_OPS[row.op] then resolveCmdItem(S, row) end
       cmds[#cmds + 1] = row
+    elseif step.kind == "visual_event" then
+      require("VisualEvent").gen2(S,step.flow,cmds)
+    elseif step.kind == "show_image" then
+      cmds[#cmds+1]={op="rawtext",text=require("EventArtwork").pack(S.project.id,step)}
     elseif step.kind == "show_text" then
       local text = ensureText(step.text, "...")
-      if step.jumptext then
+      if step.jumptext and i>=lastPicture then
         local op = step.facePlayer == false and "jumptext" or "jumptextfaceplayer"
         cmds[#cmds + 1] = { op = op, text = text }
       else
+        if step.jumptext and step.facePlayer~=false then cmds[#cmds+1]={op="faceplayer"} end
         cmds[#cmds + 1] = { op = "writetext", text = text }
         cmds[#cmds + 1] = { op = "waitbutton" }
       end

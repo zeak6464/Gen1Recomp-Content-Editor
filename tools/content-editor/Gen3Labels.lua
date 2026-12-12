@@ -156,6 +156,10 @@ end
 --- The current game's name for a numbered constant, or nil.
 -- prefix is the byId group, such as "FLAG_" or "OBJ_EVENT_GFX_".
 function M.constant(S, kind, prefix, id)
+  if kind=="flags" and S and S.project then
+    local name=(S.project.eventSwitches or {})[tostring(id)]
+    if name then return name end
+  end
   local n = tonumber(id)
   local game = S and require("Generation").id(S)
   if not n or not game then return nil end

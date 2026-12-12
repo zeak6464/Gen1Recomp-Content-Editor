@@ -32,5 +32,11 @@ assert(not MapIds.isGame3Map("PR_FALL_CITY", "firered"))
 assert(MapIds.isGame3Map("EM_ROUTE104", "emerald"), "stock maps still work")
 maps.PR_FALL_CITY = nil
 assert(not game:_hasContinueSave(), "removed content must not remain recognized")
-assert(loadfile("mods/Nihon-Expansion/main.lua"), "patched mod compiles")
+-- Also check the full expansion when installed locally.
+local expansion = "mods/Nihon-Expansion/main.lua"
+local file = io.open(expansion, "rb")
+if file then
+  file:close()
+  assert(loadfile(expansion))
+end
 print("PASS: custom map Continue and field identity")

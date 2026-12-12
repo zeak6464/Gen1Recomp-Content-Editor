@@ -326,6 +326,9 @@ function State.rebuildEventFlags(project)
   local function add(n)
     if type(n) == "string" and n ~= "" then flags[n] = true end
   end
+  for id in pairs(project.eventSwitches or {}) do
+    if id:match("^MOD_") then add(id) end
+  end
   local function scrapeSteps(steps)
     for _, step in ipairs(steps or {}) do
       if step.flag then add(State.modFlag(project, step.flag)) end

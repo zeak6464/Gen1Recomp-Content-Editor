@@ -12,6 +12,39 @@ function love.load()
   local lib=ffi.load(root.."/love/love.dll")
   assert(lib.PHYSFS_mount(root,"",1)~=0);assert(lib.PHYSFS_mount(runtime,"",1)~=0)
   assert(lib.PHYSFS_mount(cache,"event-cache",1)~=0)
+  for _,version in ipairs({"red","gold"}) do
+    require("src.core.GameVersion").set(version)
+    local K=require("Kit")
+    local state=require("State").new()
+    state.version=version;state.data={items={},text={}}
+    state.project=require("State").blankProject("visual_test");state.project.game=version
+    local bag={steps={}}
+    if version=="gold" then state.project.scriptSteps.NPC=bag else state.project.talkScripts["TEST/NPC"]=bag end
+    local function draw(click,rename)
+      K.layout(1000,700);K.beginFrame(0,0,false,0)
+      local button,field=K.button,K.textfield
+      K.button=function(x,y,w,h,label,opts)
+        if click==label then click=nil;return true end
+        return button(x,y,w,h,label,opts)
+      end
+      K.textfield=function(key,...)
+        if rename and key:find("/name/",1,true) then return rename end
+        return field(key,...)
+      end
+      require("EventScriptEditor").draw(state,{markDirty=function() end},{x=10,y=20,w=600,h=400,steps=bag.steps,
+        scriptId="NPC",onChange=function() if version=="gold" then require("Gen2Talk").commitSteps(state,"NPC") end end})
+      K.button,K.textfield=button,field
+      K.endFrame()
+      assert(not click,click)
+    end
+    draw("Visual builder");draw("First visit and return");draw(nil,"Met the guide");draw("Done")
+    draw("Edit blocks");draw();draw("Done")
+    local project=assert(loadstring(require("ModWriter").serializeProject(state.project)))()
+    local saved=version=="gold" and project.scriptSteps.NPC or project.talkScripts["TEST/NPC"]
+    local check=saved.steps[1].flow[1]
+    assert(check.no[2].switch==check.switch and project.eventSwitches[tostring(check.switch)]=="Met the guide")
+    if version=="gold" then assert(project.scripts.NPC[1].op=="scall") end
+  end
   require("src.core.GameVersion").set("firered")
   local data={}
   require("Gen3").load(data,function(path)
@@ -29,6 +62,70 @@ function love.load()
   require("Gen3ContentAdapter").prepare(S);require("Gen3Workspace").prepare(S)
   local d={kind="dialog",map="FR_PALLET_TOWN",npc="1",text="Welcome, {PLAYER}!\nEnjoy your adventure."}
   local script=assert(require("Gen3EventBuilder").create(S,d))
+  -- Drive the simple event window against an isolated copy of this project.
+  do
+    local K=require("Kit")
+    local editor=require("Gen3RpgEventEditor")
+    local state=setmetatable({project=require("src.mods.Merge").deepCopy(S.project),
+      _eventWindowTarget={mapId=d.map,kind="objects",index=1}},{__index=S})
+    local scripts=state.project.gen3.map_scripts
+    scripts[script]={{op="end"}}
+    local function draw(click,words)
+      local canvas=love.graphics.newCanvas(1000,700)
+      love.graphics.setCanvas({canvas,stencil=true})
+      local scale=K.layout(1000,700)
+      K.beginFrame(0,0,false,0)
+      local button,field=K.button,K.textfield
+      K.button=function(x,y,w,h,label,opts)
+        if click==label and (not opts or opts.enabled~=false) then click=nil;return true end
+        return button(x,y,w,h,label,opts)
+      end
+      K.textfield=function(key,...)
+        if words and key:match("^rpg/text/") then return words end
+        return field(key,...)
+      end
+      editor.draw(state,20*scale,90*scale,1000-40*scale,700-140*scale,{markDirty=function() end})
+      K.button,K.textfield=button,field
+      K.endFrame();love.graphics.setCanvas()
+      assert(not click,click)
+    end
+    draw("Visual builder");draw("One-time item gift");draw()
+    assert(scripts[script][1].flow[1].kind=="check")
+    draw("Done");draw();draw("Edit blocks");draw("+ Action")
+    local pick=state.choicePicker.onPick
+    require("ChoicePicker").close(state);pick("ask")
+    draw();draw("Up");draw()
+    assert(scripts[script][1].flow[1].kind=="ask")
+    local row=K.row
+    local line=0
+    K.row=function(...)
+      line=line+1
+      if line==3 then return true end -- first + Add here, inside Yes
+      return row(...)
+    end
+    draw();K.row=row
+    pick=state.choicePicker.onPick
+    require("ChoicePicker").close(state);pick("text")
+    draw();draw("Up");draw();draw("Done");draw()
+    local flow=scripts[script][1].flow
+    assert(#flow==2 and flow[1].yes[1].text=="Hello!" and #flow[1].no==1)
+    draw("Remove");draw()
+    assert(#scripts[script]==1 and scripts[script][1].op=="end")
+    draw("Dialogue + item gift")
+    draw(nil,"Take this with you!")
+    draw("Down");draw()
+    assert(state._g3RpgRow==2 and scripts[script][1].op=="setorcopyvar")
+    draw("Remove");draw()
+    assert(#scripts[script]==4 and scripts[script][4].op=="end")
+    draw("Dialogue");draw(nil,"Happy travels!")
+    draw("Wait");draw()
+    assert(require("Gen3EventActions").text(state,scripts[script][4])=="Happy travels!")
+    draw("Artwork");draw()
+    assert(state._g3RpgRow==4 and scripts[script][9].artwork)
+    draw("Remove");draw()
+    for _=1,8 do draw("Wait");draw() end
+    assert(state.rpgEventScroll>0 and state._g3RpgRow==11)
+  end
   local storyModule=require("Gen3EventStory")
   S.project.gen3.map_scripts.EditorBattleTest={{op="end"}}
   storyModule.openAddMenu(S,"EditorBattleTest",require("Gen3").catalog(S.data,"map_scripts"),{markDirty=function() end})

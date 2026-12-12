@@ -36,6 +36,9 @@ function M.itemName(S,index)
 end
 function M.rows(S,id,catalog)
   local out,active={},{}
+  local function switch(id)
+    return (S.project.eventSwitches or {})[tostring(id)] or tostring(id)
+  end
   if S.data._g3StoryMovements==nil then
     local bytes=S.data._gen3Read and S.data._gen3Read("data/generated/gba/scripts/movements.lua")
     S.data._g3StoryMovements=bytes and require("Gen3Decode").decode(bytes,{allowArray=true,allowComments=true,maxBytes=16777216,maxNodes=1000000}) or {}
@@ -54,7 +57,10 @@ function M.rows(S,id,catalog)
       local row,nextRow=steps[i],steps[i+1];local op=row.op
       local inputs=Inputs.observe(state,row,key,i)
       local pickup=M.itemAction({steps[i],steps[i+1],steps[i+2]})
-      if pickup and pickup.first==1 then
+      if row.flow then
+        out[#out+1]={label=require("VisualEvent").summary(S,row.flow),depth=depth,script=key,index=i,kind="visual_event"}
+        i=i+1
+      elseif pickup and pickup.first==1 then
         local name,itemId=M.itemName(S,pickup.item)
         out[#out+1]={label=(pickup.pickup and "Pick up " or "Give the player ")..(pickup.quantity>1 and pickup.quantity.." × " or "")..name,
           depth=depth,script=key,index=i,kind="item",item=pickup.item,itemId=itemId,quantity=pickup.quantity,pickup=pickup.pickup}
@@ -63,7 +69,7 @@ function M.rows(S,id,catalog)
         local cond=nextRow.cond or nextRow[1]
         local condition
         if op=="checkflag" and (cond==1 or cond==5) then
-          condition="saved switch "..tostring(row.flag or row[1])..(cond==1 and " is ON" or " is OFF")
+          condition="saved switch "..switch(row.flag or row[1])..(cond==1 and " is ON" or " is OFF")
         elseif op=="compare_var_to_value" and relations[cond] then
           condition="saved value "..tostring(row.var or row[1]).." "..relations[cond].." "..tostring(row.value or row[2])
         else condition="an unnamed game condition is met" end
@@ -84,8 +90,20 @@ function M.rows(S,id,catalog)
         -- text() also returns its pointer. Keep that second result out of inputs.
         add((nextRow.std or nextRow[1])==5 and "Ask the player: Yes / No" or "Show dialogue",depth,key,i,(A.text(S,row)))
         i=i+2;if nextRow.op=="gotostd" then break end
+      elseif op=="loadword" and (row.dest or row[1])==0 then
+        local text=A.text(S,row)
+        if text then add("Prepare dialogue",depth,key,i,text)
+        else
+          add("Use stored game data",depth,key,i)
+          out[#out].kind="stored_data"
+        end
+        i=i+1
       elseif require("Gen3ClockEvents").isRead(row) then
         out[#out+1]={label="Read the clock (day, date and time)",depth=depth,script=key,index=i,kind="clock_read"};i=i+1
+      elseif op=="message" and row.artwork then
+        add("Show artwork",depth,key,i,row.artwork.text)
+        out[#out].kind="artwork"
+        i=i+1
       elseif op=="message" and A.text(S,row) then
         add("Show dialogue",depth,key,i,(A.text(S,row)));i=i+1
       elseif op=="setwildbattle" then
@@ -115,9 +133,12 @@ function M.rows(S,id,catalog)
             flush()
           end
           add(who..": "..(#parts>0 and table.concat(parts,", ") or "follow a movement route"),depth,key,i)
-        elseif op=="delay" then add("Wait "..tostring((row.frames or row[1] or 0)/60).." seconds",depth,key,i)
+        elseif op=="delay" then
+          local seconds=(row.frames or row[1] or 0)/60
+          add(("Wait %.2f"):format(seconds):gsub("0+$",""):gsub("%.$","")..(seconds==1 and " second" or " seconds"),depth,key,i)
+          out[#out].kind="wait"
         elseif op=="setflag" or op=="clearflag" then
-          out[#out+1]={label="Remember: switch "..tostring(row.flag or row[1])..(op=="setflag" and " is ON" or " is OFF"),
+          out[#out+1]={label="Remember: switch "..switch(row.flag or row[1])..(op=="setflag" and " is ON" or " is OFF"),
             depth=depth,script=key,index=i,kind="switch",flag=row.flag or row[1],enabled=op=="setflag"}
         elseif op=="trainerbattle" then
           local trainer=row.trainer or row[1];local rec=(S.project.trainers or {})[tostring(trainer)] or (S.data.trainers or {})[tostring(trainer)] or {}
@@ -150,51 +171,93 @@ function M.rows(S,id,catalog)
   end
   walk(id,0,Inputs.new());return out
 end
-function M.openAddMenu(S,id,catalog,App)
-  local choices={"text","face","move","wait","give_item","trainer_battle","wild_battle","switch_on","switch_off","clock_read","clock_check","end"}
-  local names={text="Show dialogue",face="Face the player",move="Move a character",wait="Wait",
+-- Only offer simple editing for complete, independent actions in this script.
+-- Leave branches, shared scripts and unknown command sequences intact.
+function M.actionRange(steps,row,id)
+  if not row or row.script~=id or row.depth~=0 or not row.index then return end
+  local i=row.index
+  local function is(n,op) return steps[i+n] and steps[i+n].op==op end
+  local last
+  if row.kind=="item" and not row.pickup then last=i+2
+  elseif is(0,"message") and is(1,"waitmessage") and is(2,"waitbuttonpress") and is(3,"closemessage") then last=i+3
+  elseif is(0,"applymovement") and is(1,"waitmovement") then last=i+1
+  elseif is(0,"setwildbattle") and is(1,"dowildbattle") then last=i+1
+  elseif is(0,"trainerbattle") and steps[i].type==0 then last=i
+  elseif is(0,"delay") or is(0,"faceplayer") or row.kind=="switch" or row.kind=="visual_event" then last=i end
+  if last then return {first=i,last=last,step=steps[i]} end
+end
+
+function M.add(S,id,catalog,App,action)
+  local CE=require("Gen3ClockEvents")
+  S.project.gen3=S.project.gen3 or {}
+  S.project.gen3.map_scripts=S.project.gen3.map_scripts or {}
+  S.project.text=S.project.text or {}
+  if action=="clock_read" then
+    CE.addReadTo(S,id);S._g3ScriptSource=nil;App.markDirty()
+    S.status="Read the clock is at the top of the event. "..CE.HINT
+    return
+  elseif action=="clock_check" then
+    require("ChoicePicker").open(S,{ids=CE.IDS,labels=CE.LABELS,title="CHECK THE CLOCK",onPick=function(check)
+      CE.addCheck(S,id,check);S._g3ScriptSource=nil;App.markDirty()
+      S.status="Added: If "..CE.LABELS[check]:gsub("^It","it")..". Edit the line under it to change what's said."
+    end})
+    return
+  end
+  local source=((S.project.gen3 or {}).map_scripts or {})[id] or catalog[id]
+  local result=require("src.mods.Merge").deepCopy(source or {{op="end"}});local sequence
+  if type(action)=="table" and action.flow then sequence={action}
+  elseif action=="give_item" or action=="gift_dialogue" then
+    local index=require("ItemPicker").indexForId(S,"POTION") or 13
+    sequence={{op="setorcopyvar",[1]=0x8000,[2]=index},{op="setorcopyvar",[1]=0x8001,[2]=1},{op="callstd",std=0}}
+    if action=="gift_dialogue" then
+      local greeting=A.create(S,"text")
+      S.project.text[greeting[1].ptr]=require("Gen3Dialog").encode("Here, take this!")
+      for _,step in ipairs(sequence) do greeting[#greeting+1]=step end
+      sequence=greeting
+    end
+  elseif action=="wild_battle" then
+    local species=require("SpeciesPicker").indexForId(S,"RATTATA") or 19
+    sequence={{op="setwildbattle",[1]=species,[2]=5,[3]=0,species=species,level=5,item=0},{op="dowildbattle"}}
+  elseif action=="trainer_battle" then
+    local trainer=1
+    for _,rec in pairs(S.data.trainers or {}) do if type(rec)=="table" and type(rec.index)=="number" then trainer=rec.index;break end end
+    local base="EditorBattle_"..tostring(S.project.id):gsub("[^%w_]","_").."_";local n=1
+    while S.project.text[base..n.."_Intro"] do n=n+1 end
+    local intro,defeat=base..n.."_Intro",base..n.."_Defeat"
+    S.project.text[intro]=require("Gen3Dialog").encode("Let's battle!")
+    S.project.text[defeat]=require("Gen3Dialog").encode("You won!")
+    sequence={{op="trainerbattle",[1]=trainer,[2]=0,trainer=trainer,type=0,localId=0,introText=intro,defeatText=defeat}}
+  elseif action=="switch_on" or action=="switch_off" then
+    local used=require("Gen3Quests").usedFlags(S);local flag
+    for candidate=0x900,0xFFF do if not used[candidate] then flag=candidate;break end end
+    if not flag then S.status="No unused event switch is available";return end
+    sequence={{op=action=="switch_on" and "setflag" or "clearflag",flag=flag}}
+  else sequence=require("Gen3EventActions").create(S,action) end
+  -- Append before the first unconditional exit, including a jump to another script.
+  local at=CE.insertIndex(result)
+  for i,step in ipairs(result) do
+    if step.op=="end" or step.op=="return" or step.op=="goto" or step.op=="gotostd" then
+      at=i
+      if step.op=="gotostd" and result[at-1] and result[at-1].op=="loadword" then at=at-1 end
+      local prev=result[at-1]
+      if prev and (prev.op=="release" or prev.op=="releaseall") then at=at-1 end
+      break
+    end
+  end
+  for n=#sequence,1,-1 do table.insert(result,at,sequence[n]) end
+  S.project.gen3.map_scripts[id]=result;S._g3ScriptSource=nil;App.markDirty()
+  return at
+end
+
+function M.openAddMenu(S,id,catalog,App,onAdded)
+  local choices={"text","artwork","give_item","wild_battle","trainer_battle","face","move","wait","switch_on","switch_off","clock_read","clock_check"}
+  local names={artwork="Show full-screen artwork",text="Show dialogue",face="Face the player",move="Move a character",wait="Wait",
     give_item="Give the player an item",trainer_battle="Battle a trainer",wild_battle="Battle a wild Pokémon",
     switch_on="Turn a switch ON",switch_off="Turn a switch OFF",clock_read="Read the clock (day, date and time)",
-    clock_check="Check the time or day...",["end"]="End the event"}
-  require("ChoicePicker").open(S,{ids=choices,labels=names,title="EVENT COMMAND",onPick=function(action)
-    local CE=require("Gen3ClockEvents")
-    if action=="clock_read" then
-      CE.addReadTo(S,id);S._g3ScriptSource=nil;App.markDirty()
-      S.status="Read the clock is at the top of the event. "..CE.HINT
-      return
-    elseif action=="clock_check" then
-      require("ChoicePicker").open(S,{ids=CE.IDS,labels=CE.LABELS,title="CHECK THE CLOCK",onPick=function(check)
-        CE.addCheck(S,id,check);S._g3ScriptSource=nil;App.markDirty()
-        S.status="Added: If "..CE.LABELS[check]:gsub("^It","it")..". Edit the line under it to change what's said."
-      end})
-      return
-    end
-    local source=((S.project.gen3 or {}).map_scripts or {})[id] or catalog[id]
-    local result=require("src.mods.Merge").deepCopy(source or {{op="end"}});local sequence
-    if action=="give_item" then
-      local index=require("ItemPicker").indexForId(S,"POTION") or 13
-      sequence={{op="setorcopyvar",[1]=0x8000,[2]=index},{op="setorcopyvar",[1]=0x8001,[2]=1},{op="callstd",std=0}}
-    elseif action=="wild_battle" then
-      local species=require("SpeciesPicker").indexForId(S,"RATTATA") or 19
-      sequence={{op="setwildbattle",[1]=species,[2]=5,[3]=0,species=species,level=5,item=0},{op="dowildbattle"}}
-    elseif action=="trainer_battle" then
-      local trainer=1
-      for _,rec in pairs(S.data.trainers or {}) do if type(rec)=="table" and type(rec.index)=="number" then trainer=rec.index;break end end
-      local base="EditorBattle_"..tostring(S.project.id):gsub("[^%w_]","_").."_";local n=1
-      while S.project.text[base..n.."_Intro"] do n=n+1 end
-      local intro,defeat=base..n.."_Intro",base..n.."_Defeat"
-      S.project.text[intro]=require("Gen3Dialog").encode("Let's battle!")
-      S.project.text[defeat]=require("Gen3Dialog").encode("You won!")
-      sequence={{op="trainerbattle",[1]=trainer,[2]=0,trainer=trainer,type=0,localId=0,introText=intro,defeatText=defeat}}
-    elseif action=="switch_on" or action=="switch_off" then
-      local used=require("Gen3Quests").usedFlags(S);local flag
-      for candidate=0x900,0xFFF do if not used[candidate] then flag=candidate;break end end
-      if not flag then S.status="No unused event switch is available";return end
-      sequence={{op=action=="switch_on" and "setflag" or "clearflag",flag=flag}}
-    else sequence=require("Gen3EventActions").create(S,action) end
-    local at=require("Gen3ClockEvents").insertIndex(result)
-    for n=#sequence,1,-1 do table.insert(result,at,sequence[n]) end
-    S.project.gen3.map_scripts[id]=result;S._g3ScriptSource=nil;App.markDirty()
+    clock_check="Check the time or day..."}
+  require("ChoicePicker").open(S,{ids=choices,labels=names,title="WHAT SHOULD HAPPEN?",onPick=function(action)
+    local at=M.add(S,id,catalog,App,action)
+    if onAdded and at then onAdded(at) end
   end})
 end
 --- The check's picker and Remove button (story view and event window).
@@ -264,6 +327,12 @@ function M.draw(S,id,catalog,x,y,w,h,App)
       yy=yy+8*s
     elseif row.kind=="clock_check" then
       yy=M.drawClockCheck(S,row,xx,yy,math.min(width,420*s),App)
+    elseif row.kind=="artwork" then
+      local source=((S.project.gen3 or {}).map_scripts or {})[row.script] or catalog[row.script]
+      local edits=require("src.mods.Merge").deepCopy(source)
+      yy=require("EventArtwork").draw(S,pane.."/art/"..n,edits[row.index].artwork,xx,yy,width,function()
+        S.project.gen3.map_scripts[row.script]=edits;S._g3ScriptSource=nil;App.markDirty()
+      end)
     elseif row.text then
       local text=row.text:gsub("\n","  ")
       local font=K.fonts.small

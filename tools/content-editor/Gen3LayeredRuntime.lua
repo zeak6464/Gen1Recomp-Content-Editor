@@ -363,18 +363,21 @@ return "  local collisionModes="..encode(C.modes).."\n  local paintedCollision="
       end
       local border=source.gen3Border or {width=1,height=1,mids={0}}
       local borderPair=border.pair or source.baseTileset
-      local borderSource=borderPair:match("^@png:(.+)$") or ("@runtime:"..borderPair)
+      local borderSource=borderPair and (borderPair:match("^@png:(.+)$") or ("@runtime:"..borderPair))
       local borderMids={}
       for i,mid in ipairs(border.mids) do
         borderMids[i]=#slots
-        slots[#slots+1]={{source=borderSource,tile=mid,opacity=1}}
+        -- A map without a tileset can still reserve a blank border slot.
+        slots[#slots+1]=borderSource and {{source=borderSource,tile=mid,opacity=1}} or {}
       end
       -- Native interior scripts read and write ROM metatile IDs (the labs
       -- restore their floors on entry). Keep those IDs when the room uses a
       -- single native layer; compact atlas slots would reinterpret script edits.
-      local direct=(source.visualInterior or source.visualNativeProfile) and (border.pair or source.baseTileset)==source.baseTileset
-      for _,refs in ipairs(slots) do
-        if #refs~=1 or refs[1].source~="@runtime:"..source.baseTileset or refs[1].opacity~=1 then direct=false;break end
+      local direct=source.baseTileset and (source.visualInterior or source.visualNativeProfile) and borderPair==source.baseTileset
+      if direct then
+        for _,refs in ipairs(slots) do
+          if #refs~=1 or refs[1].source~="@runtime:"..source.baseTileset or refs[1].opacity~=1 then direct=false;break end
+        end
       end
       if direct then
         for index,cell in ipairs(cells) do cell.mid=slots[cellSlots[index]][1].tile end
@@ -410,6 +413,7 @@ return "  local collisionModes="..encode(C.modes).."\n  local paintedCollision="
       -- never painted it.
       local layout=map.midLayout
       local base=source.baseTileset
+      if not base then return end
       local baseRef="@runtime:"..base
       local baseBehaviors=Interactions.behaviors[base] or {}
       local nativeSlot={}

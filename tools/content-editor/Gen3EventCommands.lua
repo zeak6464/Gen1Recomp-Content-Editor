@@ -29,6 +29,8 @@ function M.label(op)
   return require("Gen3ActionLanguage").label(op) or (d and d[1]) or ("Undescribed action: "..tostring(op))
 end
 function M.summary(step,S)
+  if step.flow then return S and require("VisualEvent").summary(S,step.flow) or "Visual event" end
+  if step.artwork then return "Show artwork  "..(step.artwork.path or "") end
   if S and step.op=="message" then
     local text=require("Gen3EventActions").text(S,step)
     if text then return 'Show text: "'..text:gsub("%s+"," ")..'"' end
@@ -102,6 +104,7 @@ function M.drawText(S,key,step,x,y,w,changed)
   return true,y+36*s
 end
 function M.draw(S,key,step,x,y,w,changed)
+  if step.artwork then return true,require("EventArtwork").draw(S,key,step.artwork,x,y,w,changed) end
   if step.op=="message" then
     local handled,bottom=M.drawText(S,key,step,x,y,w,changed)
     if handled then return handled,bottom end

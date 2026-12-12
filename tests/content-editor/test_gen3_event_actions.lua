@@ -35,6 +35,12 @@ A.setText(S,positional,"New words")
 assert(not positional.ptr and positional[1]~=original and positional.extra.keep and positional.opcode==103)
 local native={{op="message",ptr=original},{op="waitmessage"},{op="yesnobox",x=20,y=8}}
 assert(#A.rows(native)==3,"Do not fold choice prompts into ordinary Show text")
+local prompt={{op="loadword",dest=0,value=original,[2]=original},{op="callstd",std=5},{op="end"}}
+local grouped=A.rows(prompt,false,S)
+assert(#grouped==2 and grouped[1].dialogueLabel:find("Yes / No") and grouped[1].last==2)
+assert(#A.rows(prompt,true,S)==3,"Native view must retain each command")
+A.edit(prompt,grouped,1,"delete")
+assert(#prompt==1 and prompt[1].op=="end","Remove the whole question")
 local store=require("src.core.game3.scripting.flags").newStore()
 local received={}
 local adapters=require("src.core.game3.scripting.adapters").stub({onMessage=function(t) received[#received+1]=t end,

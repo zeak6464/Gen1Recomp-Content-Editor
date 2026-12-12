@@ -50,4 +50,37 @@ catalog.reward={{op="setorcopyvar",[1]=0x8000,[2]=85},{op="setorcopyvar",[1]=0x8
 local rewardRows=Story.rows(S,"reward",catalog)
 assert(rewardRows[1].label=="Give the player 2 × MAX REPEL" and not rewardRows[1].pickup)
 assert(rewardRows[2].kind=="switch" and rewardRows[2].enabled and rewardRows[2].flag==2304)
+local app={markDirty=function() end}
+catalog.guided={{op="lock"},{op="release"},{op="end"}}
+assert(Story.add(S,"guided",catalog,app,"text")==2)
+assert(Story.add(S,"guided",catalog,app,"wait")==6)
+local guided=S.project.gen3.map_scripts.guided
+local visible=Story.rows(S,"guided",catalog)
+assert(#visible==2 and visible[2].label=="Wait 1 second")
+local text=Story.actionRange(guided,visible[1],"guided")
+local wait=Story.actionRange(guided,visible[2],"guided")
+assert(text.first==2 and text.last==5 and wait.first==6)
+A.edit(guided,{text,wait},2,"up")
+assert(guided[2].op=="delay" and guided[3].op=="message" and guided[7].op=="release")
+assert(#catalog.guided==3 and not Story.actionRange(guided,rows[2],"guided"))
+catalog.link={{op="goto",target="branch"},{op="end"}}
+assert(Story.add(S,"link",catalog,app,"wait")==1,"Don't append an unreachable action")
+catalog.prepared={{op="loadword",dest=0,value="hello"},{op="clearflag",flag=2307}}
+local prepared=Story.rows(S,"prepared",catalog)
+assert(#prepared==2 and prepared[1].text=="Hello there" and prepared[2].kind=="switch")
+catalog.prepared[1].value="unresolved"
+assert(Story.rows(S,"prepared",catalog)[1].kind=="stored_data")
+catalog.picture={{op="end"}}
+assert(Story.add(S,"picture",catalog,app,"artwork")==1)
+assert(Story.add(S,"picture",catalog,app,"text")==5)
+local pictures=Story.rows(S,"picture",catalog)
+assert(#pictures==2 and pictures[1].kind=="artwork" and pictures[2].text=="Hello!")
+local steps=S.project.gen3.map_scripts.picture
+assert(Story.actionRange(steps,pictures[1],"picture").last==4)
+local preview=require("Gen3CutscenePreview")
+local player=preview.new(steps,{},function(row) return A.text(S,row) end)
+preview.step(player)
+assert(player.artwork and player.artwork.fit=="fill")
+preview.step(player);preview.step(player);preview.step(player)
+assert(not player.artwork)
 print("PASS: branch expansion, dialogue ownership, yes/no, terminal flow, cycles, missing links and read-only browsing")

@@ -26,13 +26,14 @@ function M.answer(p,value)
   p.prompt=nil
 end
 local function jump(p,target,call)
-  local rows=p.resolve and p.resolve(target)
+  local visual=type(target)=="table" and target.visualRows
+  local rows=visual or (p.resolve and p.resolve(target))
   if type(rows)~="table" then warn(p,"Linked script unavailable: "..tostring(target).."; continuing after this command.");return end
   if call then
     if #p.stack>=64 then p.error="Preview call depth exceeded (possible loop).";return end
     p.stack[#p.stack+1]={steps=p.steps,index=p.index,script=p.script}
   end
-  p.steps=copy(rows);p.index=0;p.script=target
+  p.steps=copy(rows);p.index=0;p.script=visual and "Visual event" or target
 end
 local harmless={lock=true,lockall=true,release=true,releaseall=true,faceplayer=true,waitmessage=true,waitmovement=true}
 local presentation={playse=true,waitse=true,playfanfare=true,waitfanfare=true,playbgm=true,
@@ -50,7 +51,11 @@ function M.step(p)
   end
   if not row or row.op=="end" or row.op=="return" then p.done=true;p.playing=false;return end
   local op=row.op
-  if presentation[op] then
+  if row.flow then
+    jump(p,require("VisualEvent").preview(row.flow),true)
+  elseif op=="additem" and p.script=="Visual event" then
+    p.prompt={kind="choice",id="Accept item"};p.playing=false
+  elseif presentation[op] then
     p.notice=op=="textcolor" and "Text color recorded; preview uses its standard dialogue palette."
       or "Preview continues without rendering "..op.."."
     p.notes[op]=true
@@ -101,9 +106,11 @@ function M.step(p)
       if op=="gotostd" then p.steps={};p.index=0 end
     end
   elseif op=="message" then
-    p.dialogue=p.text(row)
+    local text=type(row.ptr)=="table" and row.ptr.visualText
+    p.artwork=row.artwork or (text and require("EventArtwork").unpack(text))
+    p.dialogue=p.artwork and p.artwork.text or text or p.text(row)
     if not p.dialogue then p.error="Dialogue could not be resolved." end
-  elseif op=="closemessage" then p.dialogue=nil
+  elseif op=="closemessage" then p.dialogue=nil;p.artwork=nil
   elseif op=="waitbuttonpress" then p.waiting=true;p.playing=false
   elseif op=="delay" then p.wait=math.max(0,tonumber(row.frames or row[1]) or 0)/60
   elseif op=="addobject" or op=="removeobject" or op=="setobjectxy" or op=="setobjectxyperm" or op=="turnobject" then

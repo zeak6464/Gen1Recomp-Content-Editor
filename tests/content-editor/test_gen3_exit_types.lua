@@ -21,13 +21,17 @@ package.loaded['src.core.game3.tileset_native']={_pairs={}}
 package.loaded['src.core.game3.field_view']={draw=function() end}
 package.loaded['src.core.game3.collision']={installWarps=function() end}
 package.loaded['src.mods.Runtime']={}
-local captured
-package.loaded['src.core.game3.layout_native']={fromDecoded=function(d) captured=d;return d end}
+package.loaded['src.core.game3.layout_native']={fromDecoded=function(d) return d end}
 local canvas={setFilter=function() end}
 love={graphics=setmetatable({newCanvas=function() return canvas end},{__index=function() return function() end end})}
-local mod={id='exits',events={on=function(_,_,fn) fn({game={data={maps={TEST={}}}}}) end},hooks={wrap=function() end}}
-assert(loadstring('return function(mod,layered) '..require('Gen3LayeredRuntime')..' end'))()(mod,{maps={TEST=source},sources={},animations={}})
-for i,cell in ipairs(captured.cells) do
+local maps={TEST={},BLANK={}}
+local mod={id='exits',events={on=function(_,_,fn) fn({game={data={maps=maps}}}) end},hooks={wrap=function() end}}
+local layered={maps={TEST=source,BLANK={cellWidth=1,cellHeight=1,layers={},visualInterior=true}},sources={},animations={}}
+assert(loadstring('return function(mod,layered) '..require('Gen3LayeredRuntime')..' end'))()(mod,layered)
+assert(maps.TEST.midLayout and #maps.TEST.midLayout.borderMids==0,'empty border must stay empty')
+local blank=assert(maps.BLANK.midLayout,'a map without a base tileset must still build')
+assert(#blank.borderMids==1 and #layered.maps.BLANK.slotRefs[blank.borderMids[1]+1]==0,'blank default border')
+for i,cell in ipairs(maps.TEST.midLayout.cells) do
  assert(behaviors.editor_exits_TEST[cell.mid]==expected[i],modes[i]..' behavior')
  assert(cell.coll==(i<=2 and 0x71 or 0x72),modes[i]..' passage')
  assert(cell.elev==7)

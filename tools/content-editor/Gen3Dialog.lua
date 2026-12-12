@@ -89,7 +89,7 @@ function M.pins(S,mapId)
   return pins
 end
 local function pages(text)
-  local result={};text=text:gsub("{PLAYER}","RED"):gsub("{RIVAL}","BLUE"):gsub("{CONTROL:%d+}","[value]")
+  local result={};text=text:gsub("\n\n","\f"):gsub("{PLAYER}","RED"):gsub("{RIVAL}","BLUE"):gsub("{CONTROL:%d+}","[value]")
   for page in (text.."\f"):gmatch("(.-)\f") do
     local lines={};local line=""
     for token in (page.."\n"):gmatch("(.-)\n") do

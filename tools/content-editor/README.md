@@ -1177,11 +1177,71 @@ Name the track to identify it in the audio list. Ordinary file imports choose
 a unique filename if that filename already exists in the mod. Save and restart
 Playtest to load the changes.
 
-Map events show actions in everyday language. Select an action to edit its
-settings: choose Pokémon, moves, trainers, characters, screen transitions,
-directions, and built-in game actions by name. A saved switch remembers yes or
-no; a saved number can remember a count or quest stage. Use the same number
-when another action needs to check it.
+### Visual builder (all generations)
+
+In Gen 1 and 2, open a writable talk script in Events or Map Builder and
+choose **Visual builder**. Clone or override a built-in script first. In
+Gen 3, open **Edit Event**, create actions if needed, then choose **Visual
+builder**. In the Gen 3 cutscene maker, choose **Add action** and select
+**Visual builder / Templates**.
+
+Start from an NPC greeting, Yes / No conversation, first visit and return,
+one-time item gift or illustrated scene. **+ Action** starts a custom sequence.
+Templates append a group of actions. **+ Add here** puts a block inside the
+indicated path. **+ Next action** continues after the paths rejoin. Move a
+block up or down within its path. Removing a question removes its branches too.
+
+For a one-time reward, choose **One-time item gift**. Select the check and
+rename **Gift received** to something memorable like **Got the harbor key**.
+Select the gift in the Off path to choose an item and quantity. Successful
+delivery turns the switch on. If the bag is full, the player can try again.
+Use **Check a switch** in another event and choose the same name to react to
+the gift. Switch names are shared across the project. Renaming keeps the
+underlying save flag. Use **New** for a separate switch.
+
+**Done** returns to the script. Choose the group and **Edit blocks** to
+change it again. In the Gen 3 event window, press **OK** to keep the changes.
+Blocks stay editable in the saved project. Export generates native commands
+for the selected generation, leaving surrounding actions in place.
+
+### Full-screen artwork in events (all generations)
+
+Save the mod first so the editor has a folder for pictures.
+
+- **Gen 1 and 2** — In **Events → Scripts**, choose **Message → Show artwork**.
+- **Gen 3** — In **Edit Event**, choose **Artwork**. In **Cutscenes**, choose
+  **Add action → Show full-screen artwork**.
+
+Choose **Import PNG** to copy an image into the mod's `assets` folder.
+Add dialogue to display it over the picture, or leave the text blank for
+an image alone. The player advances with the usual dialogue controls.
+The picture clears after its last page. Put two artwork steps in a row
+to change pictures, or follow one with ordinary dialogue to return to the map.
+**Fade in and out** adds a short transition.
+
+**Fill** covers the window and crops the edges. **Fit** preserves the entire
+picture with black bars when needed. **Stretch** fills the window by changing
+the proportions. For native proportions, use 10:9 for Gen 1 and 2 or 3:2 for
+Gen 3. Larger PNGs work too. Keep important details above the dialogue box.
+Imported files remain in the mod folder if you cancel an event edit.
+
+### Editing Gen 3 map events
+
+In **Edit Event**, choose how the event starts under **Trigger**. For a
+character who gives an item, use **Press to talk**, then choose **Dialogue +
+item gift** on an empty event. Select the first step to write the greeting
+and the second to choose the item and quantity. The gift repeats on every
+interaction.
+
+Use **Dialogue**, **Artwork**, **Give item**, **Wild battle**, **Move**, **Wait**, or
+**More** to add steps. They run from top to bottom. **Add line** continues
+the dialogue and **New text box** starts another page. Check the preview,
+then press **OK** to keep the event or **Cancel** to discard your edits.
+Use **Up**, **Down**, and **Remove** for independent steps. Branches and
+linked scripts can limit which steps you can move.
+
+A saved switch remembers yes or no. A saved number can remember a count or
+quest stage. Use the same number when another action needs to check it.
 
 Legendary and other prepared battles expose their Pokémon, level, and held item
 on the battle action itself, even when an earlier command sets those values.
@@ -1192,7 +1252,7 @@ check, the Day Care Pokémon to return, and the price to charge.
 
 Movement routes describe individual steps, turns, jumps, and effects. Hover
 over shortened labels to read the full description. Unrecognized values remain
-visible and are preserved when you open an event. **All actions / details**
+visible and are preserved when you open an event. **Advanced**
 provides access to the underlying commands when needed.
 
 Use a Gen1Recomp checkout with FireRed and Gen 3 content schemas. On Windows,

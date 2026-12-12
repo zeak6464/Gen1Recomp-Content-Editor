@@ -28,7 +28,7 @@ local acS -- session for RegList.suggestField (set in Events.draw)
 -- gen1Only / gen2Only gate cycleKind + shortcuts. Omit both = all gens.
 local STEP_KINDS = {
   { id = "show_text", label = "Show text" },
-  { id = "show_image", label = "Show image", gen1Only = true },
+  { id = "show_image", label = "Show artwork" },
   { id = "ask", label = "Ask yes/no" },
   { id = "label", label = "Label", gen1Only = true },
   { id = "jump", label = "Jump to label", gen1Only = true },
@@ -263,10 +263,10 @@ local function shortcutDefs(S)
     { label = "+ Money", kind = "ghost", gen1Only = true,
       tip = "Give the player money (¥500 by default).",
       make = function() return { kind = "give_money", amount = 500 } end },
-    { label = "+ Image", kind = "accent", gen1Only = true,
-      tip = "Show a framed picture (PNG). Browse to pick the file.",
+    { label = "+ Artwork", kind = "accent",
+      tip = "Show a full-screen PNG with optional dialogue.",
       make = function()
-        return { kind = "show_image", path = "assets/pic.png", text = "" }
+        return { kind = "show_image", path = "", text = "" }
       end },
     { label = "+ Trade", kind = "accent", gen1Only = true,
       tip = "An in-game trade. Set the trade slot and a done-flag so it happens once.",
@@ -331,6 +331,7 @@ local function drawShortcutStrip(shortcuts, x, y, w, h, s, onAdd, opts)
 end
 
 local function stepLabel(kind, step)
+  if kind=="visual_event" then return "Visual event" end
   if kind == "opcode" then
     local cmd = type(step) == "table" and (step.cmd or step) or nil
     local op = cmd and (cmd.op or step.op)
@@ -830,6 +831,9 @@ local function stepPreview(S, step, maxW)
   if type(step) ~= "table" then return "" end
   local kind = step.kind or "show_text"
   maxW = maxW or 240
+  if kind=="visual_event" then
+    return step.flow[1] and fitIn("micro",require("VisualEvent").label(S,step.flow[1]),maxW) or "Empty"
+  end
   if kind == "raw" then
     return fitIn("micro", step.note or "", maxW)
   elseif kind == "show_image" then
@@ -1073,27 +1077,8 @@ local function drawStepFields(S, App, step, i, kind, fx, fy, fw, fh, s)
       App.markDirty()
     end
   elseif kind == "show_image" then
-    local y = row()
-    local browseW = 90 * s
-    local pathW = math.max(80 * s, fw - browseW - 6 * s)
-    step.path = field(App, "ev_img_" .. i, fx, y, pathW, fh,
-      step.path or step.image or "", "assets/pic.png")
-    if Kit.button(fx + pathW + 6 * s, y, browseW, fh, "Browse",
-        { kind = "ghost", font = "small",
-          tooltip = "Import a PNG into the mod and use it here" }) then
-      App.pickFile("Image PNG", "PNG (*.png)|*.png|All (*.*)|*.*",
-        function(picked)
-          if not picked or picked == "" then return end
-          App.importToMod(picked, nil, function(rel)
-            step.path = rel
-            App.markDirty()
-            S.status = "Image set to " .. tostring(rel)
-          end)
-        end)
-    end
-    local y2 = row()
-    step.text = field(App, "ev_imgt_" .. i, fx, y2, fw, fh,
-      step.text or "", "optional caption after close")
+    local bottom=require("EventArtwork").draw(S,"ev_art/"..i,step,fx,fy,fw,App.markDirty)
+    used=math.ceil((bottom-fy)/(fh+4*s))
   elseif kind == "set_flag" or kind == "clear_flag"
       or kind == "check_flag_skip" or kind == "check_flag_missing" then
     local y = row()

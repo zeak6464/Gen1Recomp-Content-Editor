@@ -108,7 +108,7 @@ function EventScriptEditor.defaultStep(S, kind)
   elseif kind == "ask" then
     return { kind = "ask", text = tid or "OK?", skipOnNo = true }
   elseif kind == "show_image" then
-    return { kind = "show_image", path = "assets/pic.png", text = "" }
+    return { kind = "show_image", path = "", text = "" }
   elseif kind == "give_item" then
     return { kind = "give_item", item = "POTION", count = 1 }
   elseif kind == "take_item" then
@@ -709,6 +709,35 @@ function EventScriptEditor.draw(S, App, opts)
   local listKey = opts.listKey or ("ese:" .. tostring(opts.scriptId or ""))
   local ui = uiFor(S, listKey)
   clampSel(ui, steps)
+  if not readOnly then
+    local editor=ui.blocks
+    local step=steps[ui.sel]
+    if editor and (not editor.index or (steps[editor.index] and steps[editor.index].flow)) then
+      local flow=editor.index and steps[editor.index].flow or {}
+      require("VisualEventEditor").draw(S,editor,flow,x,y,w,h,function(value)
+        if editor.index then mark(S,App,opts.onChange)
+        else
+          if step and step.cmd and step.cmd.op=="end" then ui.sel=ui.sel-1 end
+          insertStep(S,App,ui,steps,{kind="visual_event",flow=value},opts.onChange)
+          editor.index=ui.sel
+        end
+      end,function() ui.blocks=nil end)
+      return
+    end
+    ui.blocks=nil
+    if Kit.button(x,y,160*s,28*s,"Visual builder",{kind="good"}) then
+      ui.blocks={key=listKey};return
+    end
+    if step and step.flow then
+      if Kit.button(x+168*s,y,142*s,28*s,"Edit blocks",{kind="accent"}) then
+        ui.blocks={key=listKey,index=ui.sel};return
+      end
+    else
+      Kit.text("small",Kit.ellipsize("small","Add dialogue, choices or gifts from a template",w-176*s),
+        x+170*s,y+5*s,PAL.faint)
+    end
+    y=y+35*s;h=h-35*s
+  end
 
   local footerH = 56 * s
   local gap = 8 * s
@@ -801,6 +830,9 @@ function EventScriptEditor.draw(S, App, opts)
         kx = kx + bw + 4 * s
       end
       fy = fy + 26 * s
+    elseif kind=="visual_event" then
+      Kit.text("small","Use Edit blocks above.",ex,fy,PAL.text)
+      fy=fy+30*s
     elseif not readOnly then
       local used = Events.drawStepFields(S, App, step, ui.sel, kind,
         ex, fy, fw, 26 * s, s)

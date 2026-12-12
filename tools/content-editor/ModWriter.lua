@@ -7423,6 +7423,7 @@ function ModWriter.emitMain(project, baseData, derivedModId)
   end
 
   require("CameraLock").emit(project, out, false)
+  require("EventArtwork").emit(out,project,false)
 
   out[#out + 1] = "end"
   out[#out + 1] = ""
@@ -8195,15 +8196,10 @@ function ModWriter.stepsToRows(project, steps)
           rows[#rows + 1] = ModWriter.qualifyFlagArgs(project, copy)
         end
       end
+    elseif kind == "visual_event" then
+      require("VisualEvent").gen1(project,step.flow,rows)
     elseif kind == "show_image" then
-      local path = step.path or step.image or ""
-      if path ~= "" then
-        if step.text and step.text ~= "" then
-          rows[#rows + 1] = { "show_image", path, step.text }
-        else
-          rows[#rows + 1] = { "show_image", path }
-        end
-      end
+      rows[#rows + 1] = { "show_text", require("EventArtwork").pack(project.id,step) }
     elseif kind == "show_text" or kind == "show_label" then
       local t = step.text or step.label or ""
       if t ~= "" then rows[#rows + 1] = { "show_text", t } end
@@ -8564,7 +8560,7 @@ function ModWriter.rowsToSteps(rows)
         }
         i = i + 1
       elseif verb == "show_text" then
-        steps[#steps + 1] = { kind = "show_text", text = tostring(row[2] or "") }
+        steps[#steps + 1] = require("EventArtwork").unpack(row[2]) or { kind = "show_text", text = tostring(row[2] or "") }
         i = i + 1
       elseif verb == "ask" then
         local step = { kind = "ask", text = tostring(row[2] or "OK?"), skipOnNo = false }
